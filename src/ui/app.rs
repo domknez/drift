@@ -420,6 +420,25 @@ impl eframe::App for App {
                 let recent_before = workspace.recent_emoji.clone();
                 let hidden_before = workspace.hidden.clone();
                 request = views::workspace(ui, workspace, self.prefs.look(), &self.updates);
+                // Links to a chat, a channel or a message open here, wherever they were
+                // clicked; the rest go to the browser.
+                let links: Vec<crate::teams::InApp> = ctx.output_mut(|o| {
+                    let mut links = Vec::new();
+                    o.commands.retain(|c| match c {
+                        egui::OutputCommand::OpenUrl(open) => match crate::teams::in_app(&open.url) {
+                            Some(link) => {
+                                links.push(link);
+                                false
+                            }
+                            None => true,
+                        },
+                        _ => true,
+                    });
+                    links
+                });
+                for link in links {
+                    workspace.follow_link(&ctx, link);
+                }
                 if workspace.open != before {
                     let open = workspace.open.clone();
                     self.prefs.update(|p| p.conversation = open);

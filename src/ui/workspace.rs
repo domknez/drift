@@ -1150,13 +1150,38 @@ impl Workspace {
     /// Fetch the open conversation back to a message pinned further back than its
     /// newest page, then show it.
     pub fn show_further_back(&mut self, ctx: &egui::Context, id: &str, at: i64) {
+        self.pins_open = true;
+        self.fetch_back_to(ctx, id, at);
+    }
+
+    /// Fetch the open conversation back to message `id` (sent at `at`), then show it.
+    fn fetch_back_to(&mut self, ctx: &egui::Context, id: &str, at: i64) {
         let Some(conversation) = self.open.clone() else { return };
         if self.older_load.is_running() {
             return;
         }
-        self.pins_open = true;
         let (backend, target) = (self.backend.clone(), id.to_string());
         self.older_load = Load::start(ctx, move || backend.messages_until(&conversation, at).map(|m| (conversation, target, m)));
+    }
+
+    /// The message to show isn't among those fetched: fetched back to (once). A
+    /// message's id is when it was sent.
+    fn reach_focus(&mut self, ctx: &egui::Context) {
+        let Some(focus) = self.focus.clone() else { return };
+        let Some(messages) = &self.messages else { return };
+        if messages.iter().any(|m| m.id == focus) || self.not_back.as_deref() == Some(focus.as_str()) {
+            return;
+        }
+        if let Ok(at) = focus.parse::<i64>() {
+            self.fetch_back_to(ctx, &focus, at);
+        }
+    }
+
+    /// Follow a link to a conversation or a message in Teams here, rather than in a
+    /// browser (which would only offer to open Teams' own app).
+    pub fn follow_link(&mut self, ctx: &egui::Context, link: crate::teams::InApp) {
+        self.open_message(&link.conversation, link.message, link.root);
+        self.reach_focus(ctx);
     }
 
     /// Whether messages further back are being fetched.
@@ -1675,6 +1700,7 @@ impl Workspace {
                     self.with_older(&mut messages);
                     self.messages = Some(messages);
                     self.mark_read(ctx);
+                    self.reach_focus(ctx);
                     // Finding while the messages came in: show the newest match.
                     if self.side == Side::Found && self.focus.is_none() && self.find.as_deref().is_some_and(|q| !q.trim().is_empty()) {
                         self.show_found(0);

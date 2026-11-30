@@ -297,6 +297,7 @@ pub fn rich_text(ui: &mut Ui, pictures: &mut Pictures, body: &[Inline], color: C
                             if link.clicked() {
                                 ui.ctx().open_url(egui::OpenUrl::new_tab(url));
                             }
+                            link_menu(&link, url);
                         }
                         (None, Some(query)) if text.to_lowercase().contains(&query) => {
                             // The found text, marked; the rest as it is.
@@ -669,7 +670,27 @@ pub fn card(ui: &mut Ui, card: &Card) {
         if response.clicked() {
             ui.ctx().open_url(egui::OpenUrl::new_tab(url));
         }
+        link_menu(&response, url);
     }
+}
+
+/// A link's right-click menu: open it (a Teams one here), copy it, or open a Teams
+/// one in Teams on the web.
+pub fn link_menu(response: &Response, url: &str) {
+    response.context_menu(|ui| {
+        if ui.button("Open link").clicked() {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+            ui.close();
+        }
+        if ui.button("Copy link").clicked() {
+            ui.ctx().copy_text(url.to_string());
+            ui.close();
+        }
+        if crate::teams::in_app(url).is_some() && ui.button("Open in Teams on the web").clicked() {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(crate::teams::web_join(url)));
+            ui.close();
+        }
+    });
 }
 
 /// Who reacted, for reading: "You, Maya Lindqvist and 2 others".

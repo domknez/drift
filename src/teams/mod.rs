@@ -991,10 +991,50 @@ pub fn encode(s: &str) -> String {
     http::encode(s)
 }
 
+/// Where in Teams a link leads that drift can show itself: a conversation, a
+/// message in it (and the post it replies to, in a channel).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InApp {
+    pub conversation: String,
+    pub message: Option<String>,
+    pub root: Option<String>,
+}
+
+/// A link to a message, a chat or a channel in Teams, as drift can show it (a
+/// meeting's, a call's or a new chat's isn't one).
+pub fn in_app(link: &str) -> Option<InApp> {
+    let url = url::Url::parse(link).ok()?;
+    if url.scheme() != "https" || !matches!(url.host_str()?, "teams.microsoft.com" | "teams.cloud.microsoft") {
+        return None;
+    }
+    let mut parts = url.path_segments()?;
+    if parts.next()? != "l" {
+        return None;
+    }
+    let kind = parts.next()?;
+    let conversation = http::decode(parts.next()?);
+    if !conversation.starts_with("19:") {
+        return None;
+    }
+    let query = |key: &str| url.query_pairs().find(|(k, _)| k == key).map(|(_, v)| v.into_owned());
+    match kind {
+        "message" => {
+            let message = http::decode(parts.next()?);
+            if message.is_empty() || !message.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            let root = query("parentMessageId").filter(|p| *p != message && !p.is_empty() && p != "0");
+            Some(InApp { conversation, message: Some(message), root })
+        }
+        "chat" | "channel" => Some(InApp { conversation, message: None, root: None }),
+        _ => None,
+    }
+}
+
 /// A meeting's join link as one that opens straight in Teams on the web (the plain
 /// link stops at a page asking which app to use).
 pub fn web_join(url: &str) -> String {
-    match url.strip_prefix("https://teams.microsoft.com/l/") {
+    match url.strip_prefix("https://teams.microsoft.com/l/").or_else(|| url.strip_prefix("https://teams.cloud.microsoft/l/")) {
         Some(rest) => format!("https://teams.microsoft.com/_#/l/{rest}"),
         None => url.to_string(),
     }
@@ -1123,6 +1163,31 @@ fn is_ams(url: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tells_links_drift_shows_itself() {
+        assert_eq!(
+            in_app("https://teams.microsoft.com/l/message/19%3Aabc%40thread.v2/1732612345678?context=%7B%22contextType%22%3A%22chat%22%7D"),
+            Some(InApp { conversation: "19:abc@thread.v2".into(), message: Some("1732612345678".into()), root: None })
+        );
+        assert_eq!(
+            in_app("https://teams.microsoft.com/l/message/19:general@thread.tacv2/1732612345678?groupId=x&parentMessageId=1732600000000"),
+            Some(InApp {
+                conversation: "19:general@thread.tacv2".into(),
+                message: Some("1732612345678".into()),
+                root: Some("1732600000000".into())
+            })
+        );
+        assert_eq!(
+            in_app("https://teams.cloud.microsoft/l/chat/19:abc@unq.gbl.spaces/conversations").map(|l| l.conversation),
+            Some("19:abc@unq.gbl.spaces".into())
+        );
+        assert_eq!(in_app("https://teams.microsoft.com/l/chat/0/0?users=a@b.example"), None);
+        assert_eq!(in_app("https://teams.microsoft.com/l/meetup-join/19%3ameeting_x%40thread.v2/0"), None);
+        assert_eq!(in_app("https://evil.example/l/message/19:abc@thread.v2/1"), None);
+        assert_eq!(in_app(&web_join("https://teams.microsoft.com/l/message/19:abc@thread.v2/1")), None);
+        assert_eq!(in_app(&web_join("https://teams.cloud.microsoft/l/message/19:abc@thread.v2/1")), None);
+    }
+
     use super::*;
     use serde_json::json;
 
