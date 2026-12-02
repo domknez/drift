@@ -1722,8 +1722,9 @@ pub fn composer(ui: &mut Ui, ws: &mut Workspace, rect: Rect, hint: &str, reply: 
     // Keys the box shouldn't see: ↑ to edit, Esc to cancel, Tab/Enter to pick a person.
     let id = composer_id(reply);
     let focused = ui.memory(|m| m.has_focus(id));
-    let people = mention_matches(ws, reply);
-    let emoji_found = emoji_matches(ws, reply);
+    let typed_to = cursor_at(ui, id, ws.draft(reply));
+    let people = mention_matches(ws, reply, typed_to);
+    let emoji_found = emoji_matches(ws, reply, typed_to);
     let mut pick = None;
     let mut pick_emoji = None;
     if focused {
@@ -1821,7 +1822,8 @@ pub fn composer(ui: &mut Ui, ws: &mut Workspace, rect: Rect, hint: &str, reply: 
     // they'd show only on the next frame, which nothing asks for until the next event.
     let (people, emoji_found) = if response.changed() {
         ui.ctx().request_repaint();
-        (mention_matches(ws, reply), emoji_matches(ws, reply))
+        let typed_to = cursor_at(ui, id, ws.draft(reply));
+        (mention_matches(ws, reply, typed_to), emoji_matches(ws, reply, typed_to))
     } else {
         (people, emoji_found)
     };
@@ -1941,18 +1943,15 @@ pub fn composer(ui: &mut Ui, ws: &mut Workspace, rect: Rect, hint: &str, reply: 
     let picked = pick.is_some() || pick_emoji.is_some();
     if let Some(e) = pick_emoji {
         ws.used_emoji(&e.key);
-        let draft = ws.draft_mut(reply);
-        if let Some(at) = draft.rfind(':') {
-            draft.truncate(at);
-        }
-        draft.push_str(&e.text);
-        draft.push(' ');
-        set_cursor_to_end(ui, id, ws.draft(reply));
+        let to = cursor_at(ui, id, ws.draft(reply));
+        let after = put_in(ws.draft_mut(reply), to, ':', &e.text);
+        set_cursor(ui, id, after);
         response.request_focus();
     }
     if let Some(person) = pick {
-        insert_mention(ws.draft_mut(reply), &person.name);
-        set_cursor_to_end(ui, id, ws.draft(reply));
+        let to = cursor_at(ui, id, ws.draft(reply));
+        let after = put_in(ws.draft_mut(reply), to, '@', &format!("@{}", person.name));
+        set_cursor(ui, id, after);
         response.request_focus();
     }
 
@@ -2031,8 +2030,8 @@ pub fn composer(ui: &mut Ui, ws: &mut Workspace, rect: Rect, hint: &str, reply: 
 
 /// The people whose names start like the `@word` at the end of the draft; None
 /// when the draft doesn't end in one.
-fn mention_matches(ws: &Workspace, reply: bool) -> Option<Vec<crate::model::markdown::Mention>> {
-    let draft = ws.draft(reply);
+fn mention_matches(ws: &Workspace, reply: bool, to: usize) -> Option<Vec<crate::model::markdown::Mention>> {
+    let draft = typed_before(ws.draft(reply), to);
     let at = draft.rfind('@')?;
     if draft[..at].chars().last().is_some_and(|c| !c.is_whitespace()) {
         return None;
@@ -2063,8 +2062,8 @@ struct Suggestion {
 
 /// Emoji for the `:word` at the end of the draft (two letters at least, after a
 /// space or at the start, so times like 10:30 aren't taken for one).
-fn emoji_matches(ws: &Workspace, reply: bool) -> Option<Vec<Suggestion>> {
-    let draft = ws.draft(reply);
+fn emoji_matches(ws: &Workspace, reply: bool, to: usize) -> Option<Vec<Suggestion>> {
+    let draft = typed_before(ws.draft(reply), to);
     let at = draft.rfind(':')?;
     if draft[..at].chars().last().is_some_and(|c| !c.is_whitespace()) {
         return None;
@@ -2093,13 +2092,41 @@ fn emoji_matches(ws: &Workspace, reply: bool) -> Option<Vec<Suggestion>> {
 }
 
 /// Swap the `@word` at the end of the draft for `@Full Name `.
-fn insert_mention(draft: &mut String, name: &str) {
-    if let Some(at) = draft.rfind('@') {
-        draft.truncate(at);
+/// The draft up to the cursor (a byte offset), where a `@name` or `:name` being
+/// typed ends.
+fn typed_before(draft: &str, to: usize) -> &str {
+    draft.get(..to).unwrap_or(draft)
+}
+
+/// Where the cursor is in the composer: a byte offset into `text` (its end when
+/// it isn't known).
+fn cursor_at(ui: &Ui, id: egui::Id, text: &str) -> usize {
+    let chars = egui::TextEdit::load_state(ui.ctx(), id).and_then(|s| s.cursor.char_range()).map(|r| r.primary.index);
+    chars.map_or(text.len(), |n| text.char_indices().nth(n.into()).map_or(text.len(), |(at, _)| at))
+}
+
+/// Swap the `@word` or `:word` typed just before `to` (a byte offset) for `with`
+/// and a space (none before a space or punctuation already there), leaving what
+/// follows as it is; the cursor goes after it, and a space there (in characters).
+fn put_in(draft: &mut String, to: usize, starts: char, with: &str) -> usize {
+    let to = if draft.is_char_boundary(to) { to.min(draft.len()) } else { draft.len() };
+    let from = draft[..to].rfind(starts).unwrap_or(to);
+    let rest = draft[to..].to_string();
+    let next = rest.chars().next();
+    let space = if next.is_some_and(|c| c.is_whitespace() || c.is_ascii_punctuation()) { "" } else { " " };
+    draft.truncate(from);
+    draft.push_str(with);
+    draft.push_str(space);
+    let after = draft.chars().count() + usize::from(next.is_some_and(char::is_whitespace));
+    draft.push_str(&rest);
+    after
+}
+
+fn set_cursor(ui: &Ui, id: egui::Id, chars: usize) {
+    if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), id) {
+        state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(chars))));
+        state.store(ui.ctx(), id);
     }
-    draft.push('@');
-    draft.push_str(name);
-    draft.push(' ');
 }
 
 fn set_cursor_to_end(ui: &Ui, id: egui::Id, text: &str) {
@@ -2112,7 +2139,31 @@ fn set_cursor_to_end(ui: &Ui, id: egui::Id, text: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::emoticon_typed;
+    use super::{emoticon_typed, put_in};
+
+    #[test]
+    fn suggestions_go_in_where_they_were_typed() {
+        // In the middle: what follows stays (punctuation right after).
+        let mut draft = "thanks @Mar: please check".to_string();
+        let to = "thanks @Mar".len();
+        let after = put_in(&mut draft, to, '@', "@Mario Bošnjak");
+        assert_eq!(draft, "thanks @Mario Bošnjak: please check");
+        assert_eq!(after, "thanks @Mario Bošnjak".chars().count());
+        let mut draft = "ask @ma about it".to_string();
+        let to = "ask @ma".len();
+        put_in(&mut draft, to, '@', "@Mario Bošnjak");
+        assert_eq!(draft, "ask @Mario Bošnjak about it");
+        // Followed by a space already: none added, the cursor past it.
+        let mut draft = "hi @bo and more".to_string();
+        let after = put_in(&mut draft, "hi @bo".len(), '@', "@Boris Bezenšek");
+        assert_eq!(draft, "hi @Boris Bezenšek and more");
+        assert_eq!(after, "hi @Boris Bezenšek ".chars().count());
+        // At the end, as before.
+        let mut draft = "nice :thu".to_string();
+        let to = draft.len();
+        put_in(&mut draft, to, ':', "👍");
+        assert_eq!(draft, "nice 👍 ");
+    }
 
     #[test]
     fn emoticons_turn_into_emoji_as_typed() {
