@@ -282,10 +282,14 @@ fn chats(ui: &mut Ui, ws: &mut Workspace, d: &Directory) {
             row(ui, ws, d, c);
         }
     }
-    // Message requests from people the user doesn't know, folded away until opened.
+    // Message requests from people the user doesn't know, folded away until opened;
+    // the header stands out for one newer than those seen, until it's opened.
     let requests: Vec<Conversation> =
         d.conversations.iter().filter(|c| c.request && c.kind != Kind::Channel && fits(c) && matches(ws, &c.title)).cloned().collect();
-    if !requests.is_empty() && section_with(ui, ws, "requests", &format!("MESSAGE REQUESTS ({})", requests.len()), false) {
+    let newest = requests.iter().filter_map(|c| c.last.as_ref().map(|l| l.at)).max().unwrap_or(0);
+    let marked = newest > ws.requests_seen;
+    if !requests.is_empty() && section_with(ui, ws, "requests", &format!("MESSAGE REQUESTS ({})", requests.len()), false, marked) {
+        ws.requests_seen = ws.requests_seen.max(newest);
         for c in &requests {
             row(ui, ws, d, c);
         }
@@ -581,20 +585,30 @@ fn activity(ui: &mut Ui, ws: &mut Workspace, d: &Directory) {
 
 /// A section label that folds its rows away (click it); true while it's open.
 fn section(ui: &mut Ui, ws: &mut Workspace, key: &str, text: &str) -> bool {
-    section_with(ui, ws, key, text, true)
+    section_with(ui, ws, key, text, true, false)
 }
 
 /// A section's header, open or folded until clicked: its key in `folded` means the
-/// other way round from `open_by_default`.
-fn section_with(ui: &mut Ui, ws: &mut Workspace, key: &str, text: &str, open_by_default: bool) -> bool {
+/// other way round from `open_by_default`. A `marked` one stands out, with a dot,
+/// for something new in it.
+fn section_with(ui: &mut Ui, ws: &mut Workspace, key: &str, text: &str, open_by_default: bool, marked: bool) -> bool {
     let p = colors();
     let open = ws.folded.contains(key) != open_by_default;
     ui.add_space(6.0);
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
-    let color = if response.hovered() { p.dim } else { p.faint };
+    let color = if marked {
+        p.text
+    } else if response.hovered() {
+        p.dim
+    } else {
+        p.faint
+    };
     let chevron = Rect::from_min_size(pos2(rect.left() + 18.0, rect.center().y - 6.0), vec2(12.0, 12.0));
     icons::paint(ui.painter(), chevron, if open { Icon::ChevronDown } else { Icon::ChevronRight }, color);
-    ui.painter().text(pos2(chevron.right() + 6.0, rect.center().y), Align2::LEFT_CENTER, text, ty::section(), color);
+    let label = ui.painter().text(pos2(chevron.right() + 6.0, rect.center().y), Align2::LEFT_CENTER, text, ty::section(), color);
+    if marked {
+        ui.painter().circle_filled(pos2(label.right() + 8.0, rect.center().y), 4.0, p.accent_fill);
+    }
     if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !ws.folded.remove(key) {
         ws.folded.insert(key.to_string());
     }

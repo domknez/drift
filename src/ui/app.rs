@@ -412,8 +412,10 @@ impl eframe::App for App {
                     if let Some(folded) = &self.prefs.folded {
                         workspace.folded = folded.iter().cloned().collect();
                     }
+                    workspace.requests_seen = self.prefs.requests_seen;
                 }
                 let folded_before = workspace.folded.clone();
+                let requests_seen_before = workspace.requests_seen;
                 let muted_before = workspace.muted_here.clone();
                 let following_before = workspace.following.clone();
                 let width_before = workspace.list_width;
@@ -447,6 +449,10 @@ impl eframe::App for App {
                     let mut folded: Vec<String> = workspace.folded.iter().cloned().collect();
                     folded.sort();
                     self.prefs.update(|p| p.folded = Some(folded));
+                }
+                if workspace.requests_seen != requests_seen_before {
+                    let seen = workspace.requests_seen;
+                    self.prefs.update(|p| p.requests_seen = seen);
                 }
                 if workspace.hidden != hidden_before {
                     let mut hidden: Vec<(String, i64)> = workspace.hidden.iter().flatten().map(|(id, at)| (id.clone(), *at)).collect();

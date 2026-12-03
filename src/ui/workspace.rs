@@ -162,6 +162,8 @@ pub struct Workspace {
     pub folded: HashSet<String>,
     /// Whether the saved folds are in.
     pub folded_loaded: bool,
+    /// The newest message request seen (Unix ms): a newer one marks the section.
+    pub requests_seen: i64,
     /// The message being typed in the open conversation.
     pub draft: String,
     /// Messages left half-written in other conversations, by conversation: back in
@@ -451,6 +453,7 @@ impl Workspace {
             // Meeting chats pile up; they start folded.
             folded: HashSet::from(["meetings".to_string(), "hidden".to_string()]),
             folded_loaded: false,
+            requests_seen: 0,
             draft: String::new(),
             drafts: HashMap::new(),
             drafts_loaded: false,
