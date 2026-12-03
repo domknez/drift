@@ -103,9 +103,10 @@ pub fn meeting_to_join(ws: &Workspace) -> Option<(String, String, String)> {
     }
 }
 
-/// Chats and meeting chats with something unread (not counting muted ones).
+/// Chats and meeting chats with something unread (not counting muted ones, nor
+/// message requests).
 fn unread_chats(d: &Directory) -> usize {
-    d.conversations.iter().filter(|c| matches!(c.kind, Kind::Chat | Kind::Meeting) && c.unread && !c.muted).count()
+    d.conversations.iter().filter(|c| matches!(c.kind, Kind::Chat | Kind::Meeting) && c.unread && !c.muted && !c.request).count()
 }
 
 /// Whether a channel listed under Teams has something unread (not counting muted

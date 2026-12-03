@@ -58,6 +58,7 @@ fn chat(id: &str, kind: Kind, title: &str, last: (&str, &str, i64), unread: bool
         pinned: false,
         muted,
         join_url: None,
+        request: false,
         members: match &picture {
             Some(Picture::Person { id, name }) => vec![crate::model::Mention { id: id.clone(), name: name.clone() }],
             _ => Vec::new(),
@@ -190,6 +191,7 @@ impl Backend for Demo {
                     join_url: None,
                     picture: None,
                     members: Vec::new(),
+                    request: false,
                 });
             }
         }

@@ -20,6 +20,12 @@ a fraction of the memory the official app keeps busy doing nothing.
   Microsoft's own sign-in page (MFA included). The sign-in is kept in the system
   keychain (macOS Keychain, Windows Credential Manager, Secret Service) and renewed
   on its own
+- **Personal accounts too** (*Use a personal account* on the sign-in page): Teams for
+  personal use with a personal Microsoft account (outlook.com, hotmail.com, live.com,
+  or any address signed up as a Microsoft account). Chats, messages,
+  pictures and notifications work; teams, the calendar, search, status and files are
+  for work and school accounts only for now, and new messages come by polling (Teams
+  for personal use doesn't push them)
 - **Tabs, not clutter:** Activity, Chats, Teams and Calendar in the top bar, with counts
   of what's unread; the meeting on now (or next today) sits beside them with *Join*
 - **Calendar:** your meetings for the next two weeks by day, the one on now marked;

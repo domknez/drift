@@ -8,6 +8,15 @@ const SERVICE: &str = "drift";
 /// One keychain item holds every secret, so macOS asks for access once, not once
 /// per source.
 const ACCOUNT: &str = "logins";
+/// Windows' credential store takes at most 2560 bytes a secret (1280 UTF-16
+/// characters), less than a refresh token can be (a personal account's is). Logins
+/// longer than this are kept in numbered parts (`logins.1`, `logins.2`, …), with
+/// `logins` saying how many there are.
+const PART: usize = 1200;
+/// What `logins` holds when the logins are kept in parts: this and their count.
+const PARTS: &str = "parts:";
+/// At most this many parts are looked for when old ones are cleared away.
+const MAX_PARTS: usize = 64;
 /// The platform's secure store, installed as keyring-core's default once. Tests get
 /// an in-memory one: they never touch (or prompt for) the real keychain.
 static STORE: LazyLock<Result<(), keyring_core::Error>> = LazyLock::new(|| {
@@ -58,24 +67,75 @@ fn with_logins<R>(f: impl FnOnce(&mut Logins) -> R) -> R {
     f(logins.get_or_insert_with(read))
 }
 
-fn read() -> Logins {
-    let Some(entry) = entry_for(ACCOUNT) else { return Logins::default() };
-    match entry.get_password() {
-        Ok(text) => Logins::from_json(&text),
-        Err(keyring_core::Error::NoEntry) => Logins::default(),
+fn part_name(n: usize) -> String {
+    format!("{ACCOUNT}.{n}")
+}
+
+/// The text of a keychain item, if it's there.
+fn get(account: &str) -> Option<String> {
+    match entry_for(account)?.get_password() {
+        Ok(text) => Some(text),
+        Err(keyring_core::Error::NoEntry) => None,
         Err(e) => {
             log_warn!("could not read logins from the keychain: {e}");
-            Logins::default()
+            None
         }
     }
 }
 
-fn write(logins: &Logins) {
-    let Some(entry) = entry_for(ACCOUNT) else { return };
-    let result = if *logins == Logins::default() { entry.delete_credential() } else { entry.set_password(&logins.to_json()) };
+fn read() -> Logins {
+    let Some(text) = get(ACCOUNT) else { return Logins::default() };
+    let Some(count) = text.strip_prefix(PARTS).and_then(|n| n.parse::<usize>().ok()) else {
+        return Logins::from_json(&text);
+    };
+    let mut whole = String::new();
+    for n in 1..=count.min(MAX_PARTS) {
+        match get(&part_name(n)) {
+            Some(part) => whole.push_str(&part),
+            None => {
+                log_warn!("a part of the logins is missing from the keychain");
+                return Logins::default();
+            }
+        }
+    }
+    Logins::from_json(&whole)
+}
+
+/// The logins as the keychain items to write: one, or the count and the parts.
+fn split(json: &str) -> Vec<String> {
+    if json.chars().count() <= PART {
+        return vec![json.to_string()];
+    }
+    let chars: Vec<char> = json.chars().collect();
+    let parts: Vec<String> = chars.chunks(PART).map(|c| c.iter().collect()).collect();
+    std::iter::once(format!("{PARTS}{}", parts.len())).chain(parts).collect()
+}
+
+fn set(account: &str, text: Option<&str>) {
+    let Some(entry) = entry_for(account) else { return };
+    let result = match text {
+        Some(text) => entry.set_password(text),
+        None => entry.delete_credential(),
+    };
     match result {
         Ok(()) | Err(keyring_core::Error::NoEntry) => {}
         Err(e) => log_warn!("could not save logins to the keychain: {e}"),
+    }
+}
+
+fn write(logins: &Logins) {
+    let items = if *logins == Logins::default() { Vec::new() } else { split(&logins.to_json()) };
+    // The parts first, then what says how many: a half-done write leaves the old count.
+    for (n, part) in items.iter().enumerate().skip(1) {
+        set(&part_name(n), Some(part));
+    }
+    set(ACCOUNT, items.first().map(String::as_str));
+    // Parts left from a longer save before.
+    for n in items.len().max(1)..=MAX_PARTS {
+        if get(&part_name(n)).is_none() {
+            break;
+        }
+        set(&part_name(n), None);
     }
 }
 
@@ -118,6 +178,18 @@ mod tests {
         assert_eq!(Logins::from_json(&both.to_json()), both);
         assert_eq!(Logins::from_json("not json"), Logins::default());
         assert_eq!(Logins::from_json(r#"{"a":"1","b":null}"#).0.len(), 1);
+    }
+
+    #[test]
+    fn long_logins_are_kept_in_parts() {
+        let long = "x".repeat(PART * 2 + 10);
+        let items = split(&long);
+        assert_eq!(items.len(), 4);
+        assert_eq!(items[0], format!("{PARTS}3"));
+        assert_eq!(items[1..].concat(), long);
+        assert_eq!(split("{}"), ["{}"]);
+        // Never more than a part, whatever the characters.
+        assert!(split(&"é".repeat(PART + 1)).iter().all(|p| p.chars().count() <= PART));
     }
 
     #[test]

@@ -261,6 +261,8 @@ pub struct Prefs {
     pub options: Options,
     /// Notifications paused until then (Unix ms).
     pub paused_until: Option<i64>,
+    /// The newest message request seen (Unix ms): one newer marks the section.
+    pub requests_seen: i64,
     /// The settings file changes are saved to; None keeps them in memory.
     file: Option<PathBuf>,
 }
@@ -309,6 +311,7 @@ impl Prefs {
                 }
             },
             paused_until: get("paused_until").and_then(|v| v.parse().ok()),
+            requests_seen: get("requests_seen").and_then(|v| v.parse().ok()).unwrap_or(0),
             recent_emoji: get("recent_emoji")
                 .map(|v| v.split(',').filter(|s| !s.is_empty()).map(str::to_string).collect())
                 .unwrap_or_default(),
@@ -360,7 +363,7 @@ impl Prefs {
         }
     }
 
-    fn values(&self) -> [(&'static str, String); 24] {
+    fn values(&self) -> [(&'static str, String); 25] {
         let flag = |on: bool| if on { "true" } else { "false" }.to_string();
         let o = &self.options;
         let hidden_tabs: Vec<&str> = [(o.activity_tab, "activity"), (o.teams_tab, "teams"), (o.calendar_tab, "calendar")]
@@ -398,6 +401,7 @@ impl Prefs {
             ("muted", self.muted.join(",")),
             ("notifications", if self.notifications { "true" } else { "false" }.into()),
             ("recent_emoji", self.recent_emoji.join(",")),
+            ("requests_seen", if self.requests_seen > 0 { self.requests_seen.to_string() } else { String::new() }),
             ("text_size", self.text_size.to_string()),
             ("theme", self.theme.key().into()),
         ]
@@ -424,7 +428,7 @@ fn merge(text: &str, changes: &[(&str, String)]) -> String {
 mod tests {
     use super::*;
 
-    const SAVED: &str = "accent=teal\nauto_update=false\nchannel_posts=false\ncompact=true\nconversation=19:abc@thread.v2\ndark_theme=slate\nemoticons=false\nfolded=meetings,team:19:t@thread.tacv2\nfollowing=19:prs@thread.tacv2\nhidden=19:old@thread.v2|1793000000000\nhidden_tabs=teams,calendar\nlight_theme=cool\nlist_previews=false\nlist_width=360\nmarkdown_hints=false\nmuted=19:x@thread.v2,19:y\nnotification_sound=false\nnotification_text=false\nnotifications=false\npaused_until=1793000000000\nrecent_emoji=yes,wave;0-weu-d1-abc\nsend_with=cmd-enter\ntext_size=110\ntheme=light\n";
+    const SAVED: &str = "accent=teal\nauto_update=false\nchannel_posts=false\ncompact=true\nconversation=19:abc@thread.v2\ndark_theme=slate\nemoticons=false\nfolded=meetings,team:19:t@thread.tacv2\nfollowing=19:prs@thread.tacv2\nhidden=19:old@thread.v2|1793000000000\nhidden_tabs=teams,calendar\nlight_theme=cool\nlist_previews=false\nlist_width=360\nmarkdown_hints=false\nmuted=19:x@thread.v2,19:y\nnotification_sound=false\nnotification_text=false\nnotifications=false\npaused_until=1793000000000\nrecent_emoji=yes,wave;0-weu-d1-abc\nrequests_seen=1793000000000\nsend_with=cmd-enter\ntext_size=110\ntheme=light\n";
 
     #[test]
     fn reads_a_saved_file() {
@@ -440,6 +444,7 @@ mod tests {
         assert!(o.compact && !o.list_previews && !o.sound && !o.notification_text && !o.channel_posts);
         assert!(!o.enter_sends && !o.markdown_hints && !o.emoticons);
         assert_eq!(p.paused_until, Some(1793000000000));
+        assert_eq!(p.requests_seen, 1793000000000);
     }
 
     #[test]
