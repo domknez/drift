@@ -35,6 +35,10 @@ const PINS: usize = 10;
 const PAGES_BACK: usize = 25;
 /// The kinds of conversation the chat service lists.
 const TARGETS: &str = "targetType=Passport|Skype|Lync|Thread|PSTN|Agent";
+/// Why a personal account can't send or save files here (they'd go to OneDrive).
+const PERSONAL_NO_FILES: &str = "files aren't available for personal accounts yet";
+/// Why a personal account has no status here.
+const PERSONAL_NO_PRESENCE: &str = "status isn't available for personal accounts yet";
 
 pub struct Teams {
     session: Mutex<Session>,
@@ -54,7 +58,31 @@ impl Teams {
     }
 
     fn my_id(&self) -> String {
-        self.session().identity().map(|i| i.id.clone()).unwrap_or_default()
+        let mut session = self.session();
+        // A personal account's id is known once the chat service has said it.
+        if session.personal() && session.identity().is_none_or(|i| i.id.is_empty()) {
+            let _ = session.skype();
+        }
+        session.identity().map(|i| i.id.clone()).unwrap_or_default()
+    }
+
+    /// Whether this is a personal Microsoft account (Teams for personal use), which
+    /// has chats but no teams, calendar, search, presence or OneDrive here.
+    fn personal(&self) -> bool {
+        self.session().personal()
+    }
+
+    /// The headers the chat service takes with this skype token.
+    fn chat_headers(&self, token: &str) -> Vec<(&'static str, String)> {
+        if self.personal() {
+            return auth::personal_chat_headers(token);
+        }
+        vec![
+            ("Authentication", format!("skypetoken={token}")),
+            ("X-Skypetoken", token.to_string()),
+            ("BehaviorOverride", "redirectAs404".into()),
+            ("Accept", "application/json; ver=1.0;".into()),
+        ]
     }
 
     /// GET from the chat service; a refused skype token is renewed once.
@@ -62,13 +90,8 @@ impl Teams {
         for attempt in 0..2 {
             let skype = self.session().skype()?;
             let url = format!("{}{path}", skype.chat_service);
-            let auth = format!("skypetoken={}", skype.token);
-            let headers = [
-                ("Authentication", auth.as_str()),
-                ("X-Skypetoken", skype.token.as_str()),
-                ("BehaviorOverride", "redirectAs404"),
-                ("Accept", "application/json; ver=1.0;"),
-            ];
+            let headers = self.chat_headers(&skype.token);
+            let headers: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
             match http::request(Method::Get, &url, &headers, Body::None) {
                 Err(Error::SignedOut) if attempt == 0 => self.session().drop_skype(),
                 answer => return answer,
@@ -83,9 +106,8 @@ impl Teams {
         for attempt in 0..2 {
             let skype = self.session().skype()?;
             let url = format!("{}{path}", skype.chat_service);
-            let auth = format!("skypetoken={}", skype.token);
-            let headers =
-                [("Authentication", auth.as_str()), ("X-Skypetoken", skype.token.as_str()), ("BehaviorOverride", "redirectAs404")];
+            let headers = self.chat_headers(&skype.token);
+            let headers: Vec<(&str, &str)> = headers.iter().filter(|(k, _)| *k != "Accept").map(|(k, v)| (*k, v.as_str())).collect();
             match http::request(method, &url, &headers, Body::Json(body)) {
                 Err(Error::SignedOut) if attempt == 0 => self.session().drop_skype(),
                 answer => return answer.map(|_| ()),
@@ -290,6 +312,24 @@ impl Teams {
 
     /// The aggregator's roster: teams with their channels, and the chats.
     fn roster(&self) -> Result<Value> {
+        if self.personal() {
+            // Teams for personal use has no teams; its aggregator may name the chats
+            // (with the consumer product, no bearer). Without it the chat service's
+            // list is all there is, and that's enough.
+            let skype = self.session().skype()?;
+            let url = format!("{}/api/v1/teams/users/me?isPrefetch=false&enableMembershipSummary=true", skype.aggregator);
+            let headers = [
+                ("X-Skypetoken", skype.token.as_str()),
+                ("ms-ic3-product", "tfl"),
+                ("ms-ic3-additional-product", "Sfl"),
+                ("X-MS-Client-Consumer-Type", "teams4life"),
+                ("Accept", "application/json"),
+            ];
+            return Ok(http::request(Method::Get, &url, &headers, Body::None).unwrap_or_else(|e| {
+                log_debug!("personal account: no roster: {e}");
+                Value::Null
+            }));
+        }
         let (skype, bearer) = {
             let mut session = self.session();
             (session.skype()?, format!("Bearer {}", session.access(CHAT_AGGREGATOR)?))
@@ -305,9 +345,14 @@ impl Teams {
 
     /// Names of the people with these ids, looking up the ones not known yet.
     fn names_of(&self, ids: &[String]) -> HashMap<String, String> {
+        // People of a personal account are `8:live:…` (or a Skype name), not `8:orgid:…`.
+        let personal = self.personal();
         let unknown: Vec<&String> = {
             let names = self.names.lock().unwrap_or_else(|e| e.into_inner());
-            ids.iter().filter(|id| id.starts_with("8:orgid:") && !names.contains_key(*id)).collect()
+            ids.iter()
+                .filter(|id| if personal { id.starts_with("8:") } else { id.starts_with("8:orgid:") })
+                .filter(|id| !names.contains_key(*id))
+                .collect()
         };
         if !unknown.is_empty()
             && let Err(e) = self.look_up(&unknown)
@@ -349,12 +394,32 @@ impl Teams {
         Ok(())
     }
 
+    /// The middle tier's bearer: its own audience for a personal account.
+    fn middle_tier_bearer(&self) -> Result<String> {
+        let mut session = self.session();
+        let audience = if session.personal() { auth::PERSONAL_MIDDLE_TIER } else { SPACES };
+        Ok(format!("Bearer {}", session.access(audience)?))
+    }
+
     /// People's short profiles (name, sign-in address, …), by id (at most 200).
     fn short_profiles(&self, ids: &[&str]) -> Result<Value> {
-        let (skype, bearer) = {
-            let mut session = self.session();
-            (session.skype()?, format!("Bearer {}", session.access(SPACES)?))
-        };
+        let skype = self.session().skype()?;
+        let bearer = self.middle_tier_bearer()?;
+        if self.personal() {
+            // The consumer middle tier, with its own bearer and the skype token beside it.
+            let url = format!(
+                "{}/beta/users/fetchShortProfile?isMailAddress=false&canBeSmtpAddress=false&enableGuest=true&includeIBBarredUsers=true&skypeTeamsInfo=true&includeBots=true",
+                skype.middle_tier
+            );
+            let body: Value = std::iter::once("").chain(ids.iter().copied()).collect::<Vec<_>>().into();
+            let headers = [
+                ("Authorization", bearer.as_str()),
+                ("X-Skypetoken", skype.token.as_str()),
+                ("X-MS-Client-Consumer-Type", "teams4life"),
+                ("Accept", "application/json"),
+            ];
+            return http::request(Method::Post, &url, &headers, Body::Json(&body));
+        }
         let url = format!(
             "{}/beta/users/fetchShortProfile?isMailAddress=false&canBeSmtpAddress=false&enableGuest=true&includeIBBarredUsers=true&skypeTeamsInfo=true&includeBots=true",
             skype.middle_tier
@@ -649,6 +714,7 @@ impl Backend for Teams {
                     join_url: None,
                     picture: None,
                     members: Vec::new(),
+                    request: false,
                 });
             }
         }
@@ -663,6 +729,8 @@ impl Backend for Teams {
                 c.picture = mine;
                 c.members.clear();
             }
+            // Teams for personal use keeps no notes there (the chat service answers 404).
+            None if self.personal() => {}
             None => conversations.push(Conversation {
                 id: parse::NOTES.to_string(),
                 kind: Kind::Chat,
@@ -675,6 +743,7 @@ impl Backend for Teams {
                 join_url: None,
                 picture: mine,
                 members: Vec::new(),
+                request: false,
             }),
         }
         conversations.sort_by_key(|c| std::cmp::Reverse(c.last.as_ref().map_or(0, |l| l.at)));
@@ -700,12 +769,18 @@ impl Backend for Teams {
     }
 
     fn download(&self, url: &str, to: &std::path::Path) -> Result<()> {
+        if self.personal() {
+            return Err(Error::Service(PERSONAL_NO_FILES.into()));
+        }
         let bearer = format!("Bearer {}", self.session().access(GRAPH)?);
         let content = format!("https://graph.microsoft.com/v1.0/shares/{}/driveItem/content", share_id(url));
         http::download(&content, &[("Authorization", &bearer)], to)
     }
 
     fn upload_file(&self, place: &FilePlace, name: &str, bytes: &[u8]) -> Result<Upload> {
+        if self.personal() {
+            return Err(Error::Service(PERSONAL_NO_FILES.into()));
+        }
         match place {
             FilePlace::Chat { members } => self.upload_to_onedrive(members, name, bytes),
             FilePlace::Channel { group, channel } => self.upload_to_channel(group, channel, name, bytes),
@@ -766,10 +841,16 @@ impl Backend for Teams {
     }
 
     fn calendar(&self, from: i64, to: i64) -> Result<Vec<Meeting>> {
+        if self.personal() {
+            return Ok(Vec::new());
+        }
         Ok(parse::meetings(&self.calendar_raw(from, to)?))
     }
 
     fn search(&self, query: &str) -> Result<Vec<SearchHit>> {
+        if self.personal() {
+            return Err(Error::Service("search isn't available for personal accounts yet".into()));
+        }
         Ok(parse::search_hits(&self.search_raw(query)?))
     }
 
@@ -780,10 +861,16 @@ impl Backend for Teams {
     }
 
     fn status(&self) -> Result<Status> {
+        if self.personal() {
+            return Err(Error::Service(PERSONAL_NO_PRESENCE.into()));
+        }
         Ok(parse::status(&self.status_raw()?))
     }
 
     fn set_status(&self, to: Option<Availability>) -> Result<()> {
+        if self.personal() {
+            return Err(Error::Service(PERSONAL_NO_PRESENCE.into()));
+        }
         match to {
             Some(a) => {
                 let body = serde_json::json!({ "availability": a.key() });
@@ -794,6 +881,9 @@ impl Backend for Teams {
     }
 
     fn presence(&self, people: &[String]) -> Result<Vec<(String, Presence)>> {
+        if self.personal() {
+            return Ok(Vec::new());
+        }
         let mut all = Vec::new();
         // The service takes at most 650 at a time.
         for batch in people.chunks(650) {
@@ -808,6 +898,10 @@ impl Backend for Teams {
     }
 
     fn custom_emoji(&self) -> Result<Vec<CustomEmoji>> {
+        // An organisation's own emoji: a personal account has no organisation.
+        if self.personal() {
+            return Ok(Vec::new());
+        }
         let (skype, bearer) = {
             let mut session = self.session();
             (session.skype()?, format!("Bearer {}", session.access(CHAT_AGGREGATOR)?))
@@ -822,6 +916,16 @@ impl Backend for Teams {
     }
 
     fn profile(&self, person: &str) -> Result<crate::model::Profile> {
+        if self.personal() {
+            // Who they are, as far as the lookup says; no presence or Graph here.
+            return Ok(match self.short_profiles(&[person]) {
+                Ok(v) => parse::profile(&v, person),
+                Err(e) => {
+                    log_debug!("profile: {e}");
+                    crate::model::Profile { id: person.to_string(), ..Default::default() }
+                }
+            });
+        }
         let mut profile = parse::profile(&self.short_profiles(&[person])?, person);
         // How they show now, with their status message and out-of-office reply.
         let body = Value::Array(vec![serde_json::json!({ "mri": person })]);
@@ -850,6 +954,9 @@ impl Backend for Teams {
     }
 
     fn report_activity(&self, active: bool) -> Result<()> {
+        if self.personal() {
+            return Ok(());
+        }
         let id = trouter::endpoint_id();
         // The endpoint first (created the first time, renewed after): activity is
         // only taken from an endpoint the service knows.
@@ -866,6 +973,11 @@ impl Backend for Teams {
     }
 
     fn listen(self: Arc<Self>, to: Box<dyn Fn(Push) + Send>) {
+        // Teams for personal use doesn't push new messages through Trouter (only
+        // presence goes that way), so there is nothing to listen to: the UI polls.
+        if self.personal() {
+            return;
+        }
         let teams = Arc::downgrade(&self);
         let spawned = std::thread::Builder::new().name("trouter".into()).spawn(move || trouter::run(teams, to));
         if let Err(e) = spawned {
@@ -945,10 +1057,8 @@ impl Backend for Teams {
             Picture::Image(url) => return self.ams_get(url),
             _ => {}
         }
-        let (skype, token) = {
-            let mut session = self.session();
-            (session.skype()?, session.access(SPACES)?)
-        };
+        let skype = self.session().skype()?;
+        let bearer = self.middle_tier_bearer()?;
         let me = self.my_id();
         let object_id = me.strip_prefix("8:orgid:").unwrap_or(&me);
         let base = &skype.middle_tier;
@@ -967,7 +1077,10 @@ impl Backend for Teams {
                 format!("{base}/beta/users/{object_id}/mergedProfilePicturev2?usersInfo={}&size=HR64x64", http::encode(&users.to_string()))
             }
         };
-        let bearer = format!("Bearer {token}");
+        if self.personal() {
+            // The consumer middle tier wants the skype token beside its bearer.
+            return http::fetch(&url, &[("Authorization", &bearer), ("X-Skypetoken", &skype.token)]);
+        }
         http::fetch(&url, &[("Authorization", &bearer)])
     }
 }
@@ -1275,6 +1388,7 @@ mod tests {
             join_url: None,
             picture: None,
             members: Vec::new(),
+            request: false,
         };
         let ids = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(chat_title(&ids(&["8:orgid:me", "8:orgid:a"]), "8:orgid:me", &names, &chat), "Maya");

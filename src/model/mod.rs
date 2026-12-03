@@ -45,6 +45,9 @@ pub struct Conversation {
     pub picture: Option<Picture>,
     /// Who's in a chat (ids and names; the user left out). Empty for channels.
     pub members: Vec<Mention>,
+    /// A message request: someone the user doesn't know wrote, and Teams keeps it
+    /// apart until it's accepted (often spam). Listed apart and never notified.
+    pub request: bool,
 }
 
 /// A picture the service has: a person's photo, a team's, or a group chat's made

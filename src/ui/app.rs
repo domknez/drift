@@ -54,12 +54,12 @@ impl SignIn {
         SignIn { pending: Load::Idle, error }
     }
 
-    /// Open the sign-in window and redeem what it returns.
-    pub fn start(&mut self, ctx: &egui::Context) {
+    /// Open the sign-in window for this kind of account and redeem what it returns.
+    pub fn start(&mut self, ctx: &egui::Context, account: crate::teams::auth::Account) {
         self.error = None;
-        self.pending = Load::start(ctx, || {
-            let code = crate::login::obtain_code()?;
-            let session = Session::sign_in(&code).map_err(|e| e.to_string())?;
+        self.pending = Load::start(ctx, move || {
+            let code = crate::login::obtain_code(account)?;
+            let session = Session::sign_in(account, &code).map_err(|e| e.to_string())?;
             Ok(Arc::new(Teams::new(session)) as Arc<dyn Backend>)
         });
     }

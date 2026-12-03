@@ -955,7 +955,7 @@ impl Workspace {
     fn badge_count(&self, d: &Directory) -> usize {
         d.conversations
             .iter()
-            .filter(|c| c.unread && !c.muted)
+            .filter(|c| c.unread && !c.muted && !c.request)
             .filter(|c| match c.kind {
                 Kind::Chat | Kind::Meeting => true,
                 Kind::Channel => self.options.teams_tab && (self.is_following(&c.id) || d.follow(&c.id) != Follow::Nothing),
@@ -976,7 +976,8 @@ impl Workspace {
             let before = self.seen.insert(c.id.clone(), last.at);
             let newer = before.is_none_or(|at| last.at > at);
             let on_screen = focused && self.open.as_deref() == Some(c.id.as_str());
-            let fresh = self.seen_once && newer && !c.muted && !on_screen;
+            // A message request (someone unknown, often spam) never notifies.
+            let fresh = self.seen_once && newer && !c.muted && !c.request && !on_screen;
             // Followed in drift: everything; in Teams: as set there. Teams' own Activity
             // items for these come late or not at all, so the channel itself is watched.
             let follow = if self.is_following(&c.id) { Follow::Everything } else { directory.follow(&c.id) };
@@ -1062,7 +1063,7 @@ impl Workspace {
         let mut all: Vec<&Conversation> = d
             .conversations
             .iter()
-            .filter(|c| c.kind != Kind::Feed && c.last.is_some() && !self.is_hidden(c))
+            .filter(|c| c.kind != Kind::Feed && c.last.is_some() && !c.request && !self.is_hidden(c))
             .filter(|c| !unread || (c.unread && !c.muted) || self.open.as_deref() == Some(c.id.as_str()))
             .collect();
         all.sort_by_key(|c| std::cmp::Reverse(c.last.as_ref().map_or(0, |l| l.at)));
