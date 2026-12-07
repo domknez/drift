@@ -58,12 +58,7 @@ impl Teams {
     }
 
     fn my_id(&self) -> String {
-        let mut session = self.session();
-        // A personal account's id is known once the chat service has said it.
-        if session.personal() && session.identity().is_none_or(|i| i.id.is_empty()) {
-            let _ = session.skype();
-        }
-        session.identity().map(|i| i.id.clone()).unwrap_or_default()
+        self.session().my_id()
     }
 
     /// Whether this is a personal Microsoft account (Teams for personal use), which

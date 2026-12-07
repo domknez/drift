@@ -9,10 +9,13 @@ const SERVICE: &str = "drift";
 /// per source.
 const ACCOUNT: &str = "logins";
 /// Windows' credential store takes at most 2560 bytes a secret (1280 UTF-16
-/// characters), less than a refresh token can be (a personal account's is). Logins
-/// longer than this are kept in numbered parts (`logins.1`, `logins.2`, …), with
-/// `logins` saying how many there are.
+/// characters), less than a refresh token can be (a personal account's is). There,
+/// logins longer than this are kept in numbered parts (`logins.1`, `logins.2`, …),
+/// with `logins` saying how many there are.
 const PART: usize = 1200;
+/// Only Windows' store needs the parts: elsewhere every item is one more access to
+/// ask for, so the logins stay in one.
+const IN_PARTS: bool = cfg!(windows);
 /// What `logins` holds when the logins are kept in parts: this and their count.
 const PARTS: &str = "parts:";
 /// At most this many parts are looked for when old ones are cleared away.
@@ -102,8 +105,8 @@ fn read() -> Logins {
 }
 
 /// The logins as the keychain items to write: one, or the count and the parts.
-fn split(json: &str) -> Vec<String> {
-    if json.chars().count() <= PART {
+fn split(json: &str, in_parts: bool) -> Vec<String> {
+    if !in_parts || json.chars().count() <= PART {
         return vec![json.to_string()];
     }
     let chars: Vec<char> = json.chars().collect();
@@ -124,7 +127,7 @@ fn set(account: &str, text: Option<&str>) {
 }
 
 fn write(logins: &Logins) {
-    let items = if *logins == Logins::default() { Vec::new() } else { split(&logins.to_json()) };
+    let items = if *logins == Logins::default() { Vec::new() } else { split(&logins.to_json(), IN_PARTS) };
     // The parts first, then what says how many: a half-done write leaves the old count.
     for (n, part) in items.iter().enumerate().skip(1) {
         set(&part_name(n), Some(part));
@@ -183,13 +186,15 @@ mod tests {
     #[test]
     fn long_logins_are_kept_in_parts() {
         let long = "x".repeat(PART * 2 + 10);
-        let items = split(&long);
+        let items = split(&long, true);
         assert_eq!(items.len(), 4);
         assert_eq!(items[0], format!("{PARTS}3"));
         assert_eq!(items[1..].concat(), long);
-        assert_eq!(split("{}"), ["{}"]);
+        assert_eq!(split("{}", true), ["{}"]);
+        // Where the store takes any length, one item.
+        assert_eq!(split(&long, false), [long.as_str()]);
         // Never more than a part, whatever the characters.
-        assert!(split(&"é".repeat(PART + 1)).iter().all(|p| p.chars().count() <= PART));
+        assert!(split(&"é".repeat(PART + 1), true).iter().all(|p| p.chars().count() <= PART));
     }
 
     #[test]

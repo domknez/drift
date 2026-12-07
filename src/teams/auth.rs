@@ -46,6 +46,8 @@ pub const GRAPH: &str = "https://graph.microsoft.com";
 pub const PRESENCE: &str = "https://presence.teams.microsoft.com";
 /// Tokens are renewed when they have less than this left (ms).
 const MARGIN: i64 = 5 * 60 * 1000;
+/// A personal account's id not read yet is asked for again after this long.
+const ID_AGAIN: i64 = 60 * 1000;
 /// The keychain key of the refresh token.
 pub const LOGIN_KEY: &str = "teams";
 /// The keychain key of a personal account's refresh token.
@@ -185,6 +187,8 @@ pub struct Session {
     tokens: HashMap<String, Token>,
     skype: Option<Skype>,
     identity: Option<Identity>,
+    /// When a personal account's id was last asked for (ms).
+    id_asked: Option<i64>,
 }
 
 impl Session {
@@ -196,7 +200,7 @@ impl Session {
     }
 
     fn with_refresh(account: Account, refresh: String) -> Session {
-        Session { account, refresh, tokens: HashMap::new(), skype: None, identity: None }
+        Session { account, refresh, tokens: HashMap::new(), skype: None, identity: None, id_asked: None }
     }
 
     /// Whether this is a personal Microsoft account (Teams for personal use).
@@ -258,15 +262,28 @@ impl Session {
             let keys: Vec<&str> = answer["regionGtms"].as_object().map(|o| o.keys().map(String::as_str).collect()).unwrap_or_default();
             log_debug!("personal account: regionGtms names {keys:?}");
         }
-        // A personal account's id isn't in its tokens: the chat service says it.
-        if self.personal() && self.identity.as_ref().is_none_or(|i| i.id.is_empty()) {
-            match personal_id(&skype) {
-                Ok(id) => self.identity.get_or_insert_with(Identity::default).id = id,
-                Err(e) => log_warn!("personal account: could not read who signed in: {e}"),
-            }
-        }
         self.skype = Some(skype.clone());
         Ok(skype)
+    }
+
+    /// The signed-in user's id. A personal account's isn't in its tokens: the chat
+    /// service says it, asked until it has (at most once a minute).
+    pub fn my_id(&mut self) -> String {
+        let known = self.identity.as_ref().map(|i| i.id.clone()).unwrap_or_default();
+        if !known.is_empty() || !self.personal() || self.id_asked.is_some_and(|at| now_ms() - at < ID_AGAIN) {
+            return known;
+        }
+        self.id_asked = Some(now_ms());
+        match self.skype().and_then(|skype| personal_id(&skype)) {
+            Ok(id) => {
+                self.identity.get_or_insert_with(Identity::default).id = id.clone();
+                id
+            }
+            Err(e) => {
+                log_warn!("personal account: could not read who signed in: {e}");
+                known
+            }
+        }
     }
 
     /// Who signed in; known once a token has been fetched.
