@@ -75,6 +75,8 @@ pub fn show(ui: &mut Ui, ws: &mut Workspace) {
                 private: &private,
                 reminders: &reminders,
                 compact: ws.options.compact,
+                // A channel's thread: Teams pins chats' messages.
+                pins: None,
             };
             action = conversation::list(ui, &mut ws.pictures, &thread, &mut view);
             ws.focus_scrolled |= view.scrolled;

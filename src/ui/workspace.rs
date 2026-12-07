@@ -281,6 +281,7 @@ enum Chore {
     Forward,
     React,
     Pin,
+    PinMessage,
     MarkRead,
 }
 
@@ -1264,6 +1265,33 @@ impl Workspace {
         self.hits_load = Load::start(ctx, move || backend.search(&query).map(|hits| (query, hits)));
     }
 
+    /// Whether messages can be pinned in the open conversation: a chat's can.
+    pub fn can_pin(&self) -> bool {
+        let Some(id) = self.open.as_deref() else { return false };
+        let directory = self.directory.as_ref();
+        id.starts_with("19:")
+            && directory.and_then(|d| d.conversation(id)).is_some_and(|c| matches!(c.kind, Kind::Chat | Kind::Meeting))
+            && directory.is_none_or(|d| d.channel(id).is_none())
+    }
+
+    /// Pin a message in the open conversation, or unpin it: shown at once, sent behind.
+    pub fn pin_message(&mut self, ctx: &egui::Context, message: &Message, pinned: bool) {
+        let Some(id) = self.open.clone() else { return };
+        self.pinned.retain(|m| m.id != message.id);
+        if pinned {
+            self.pinned.insert(0, message.clone());
+        }
+        self.pinned_cache.insert(id.clone(), self.pinned.clone());
+        if self.pinned.len() < 2 {
+            self.pins_open = false;
+        }
+        // What was being fetched is from before; fetched again once the service has it.
+        self.pinned_load = Load::Idle;
+        self.pinned_at = Some(Instant::now());
+        let (backend, message) = (self.backend.clone(), message.id.clone());
+        self.chores.push((Chore::PinMessage, Load::start(ctx, move || backend.pin_message(&id, &message, pinned).map(|()| false))));
+    }
+
     /// Pin or unpin a conversation: shown at once, sent behind.
     pub fn set_pinned(&mut self, ctx: &egui::Context, id: &str, pinned: bool) {
         if let Some(c) = self.directory.as_mut().and_then(|d| d.conversations.iter_mut().find(|c| c.id == id)) {
@@ -1538,6 +1566,10 @@ impl Workspace {
                 Chore::Pin => {
                     self.error = Some(format!("Couldn't pin or unpin it. {e}"));
                     self.directory_at = None;
+                }
+                Chore::PinMessage => {
+                    self.error = Some(format!("Couldn't pin or unpin the message. {e}"));
+                    self.pinned_at = None;
                 }
             }
         }

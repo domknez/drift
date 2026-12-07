@@ -83,6 +83,12 @@ pub trait Backend: Send + Sync {
         Ok(Vec::new())
     }
 
+    /// Pin a message in a chat, or unpin it. A service without pins can't.
+    fn pin_message(&self, conversation: &str, message: &str, pinned: bool) -> Result<()> {
+        let _ = (conversation, message, pinned);
+        Err(Error::Service("messages can't be pinned here".into()))
+    }
+
     /// A picture's image file (JPEG or PNG).
     fn picture(&self, picture: &Picture) -> Result<Vec<u8>>;
 

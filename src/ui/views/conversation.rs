@@ -47,6 +47,8 @@ pub enum Action {
     View(String),
     /// Pick a conversation to forward the message to.
     Forward(Message),
+    /// Pin the message in the conversation (true), or unpin it.
+    Pin(Message, bool),
     /// Reply in a one-on-one chat with whoever wrote it, quoting it.
     ReplyPrivately(Message),
     /// Save a file shared in a message.
@@ -88,6 +90,7 @@ pub fn apply(ui: &Ui, ws: &mut Workspace, action: Action, reply: bool) {
         Action::View(url) => ws.viewing = Some(url),
         Action::UnreadFrom(message) => ws.unread_from(ui.ctx(), &message),
         Action::Forward(message) => ws.switcher = Some(super::switcher::Switcher::forwarding(message)),
+        Action::Pin(message, pinned) => ws.pin_message(ui.ctx(), &message, pinned),
         Action::ReplyPrivately(message) => {
             ws.reply_privately(message);
             focus_composer(ui, false);
@@ -189,6 +192,8 @@ pub fn show(ui: &mut Ui, ws: &mut Workspace) {
             let reminders = ws.reminders_here();
             let custom_emoji = ws.custom_emoji.clone();
             let recent_emoji = ws.recent_emoji.clone().unwrap_or_default();
+            let pins: Vec<String> = ws.pinned.iter().map(|m| m.id.clone()).collect();
+            let can_pin = ws.can_pin();
             let mut view = View {
                 me: &me,
                 read_by: &read_by,
@@ -210,6 +215,7 @@ pub fn show(ui: &mut Ui, ws: &mut Workspace) {
                 private: &private,
                 reminders: &reminders,
                 compact: ws.options.compact,
+                pins: can_pin.then_some(pins.as_slice()),
             };
             let mut area = egui::ScrollArea::vertical().id_salt(("messages", &id)).stick_to_bottom(true).auto_shrink([false, false]);
             if let Some(y) = ws.scroll_to.take() {
@@ -491,6 +497,7 @@ fn pin_strip(ui: &mut Ui, ws: &mut Workspace, rect: Rect) {
     if response.clicked() && !ws.show_pinned(&m.id) {
         ws.show_further_back(ui.ctx(), &m.id, m.at);
     }
+    unpin_menu(ws, &response, &m);
     if let Some((r, galley)) = all {
         let b = ui.interact(r, ui.scope_id().with("pins-all"), Sense::click()).on_hover_text("All pinned messages");
         widgets::control(ui, &b, egui::Role::Button, "All pinned messages");
@@ -504,6 +511,19 @@ fn pin_strip(ui: &mut Ui, ws: &mut Workspace, rect: Rect) {
         }
     }
     ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, p.line));
+}
+
+/// A pinned message's right-click menu: unpinning it, where that can be done.
+fn unpin_menu(ws: &mut Workspace, response: &egui::Response, m: &Message) {
+    if !ws.can_pin() {
+        return;
+    }
+    response.context_menu(|ui| {
+        if ui.button("Unpin").clicked() {
+            ws.pin_message(ui.ctx(), m, false);
+            ui.close();
+        }
+    });
 }
 
 /// Every pinned message, the latest pinned first, over the top of the conversation:
@@ -574,6 +594,7 @@ fn pins(ui: &mut Ui, ws: &mut Workspace, body: Rect) {
                             } else if b.clicked() {
                                 back = Some((m.id.clone(), m.at));
                             }
+                            unpin_menu(ws, &b, m);
                         }
                         if i + 1 < pinned.len() {
                             ui.painter().hline(
@@ -788,6 +809,8 @@ pub struct View<'a> {
     pub reminders: &'a HashMap<String, i64>,
     /// Smaller bubbles (the user's setting).
     pub compact: bool,
+    /// The ids of the messages pinned, where messages can be pinned.
+    pub pins: Option<&'a [String]>,
 }
 
 /// Who has read a message of the user's (by name) and who hasn't yet, in a chat
@@ -1126,6 +1149,13 @@ fn message_menu(ui: &mut Ui, m: &Message, mine: bool, thread: bool, view: &View,
         ui.close();
     }
     remind_menu(ui, m, view, action);
+    if let Some(pins) = view.pins {
+        let pinned = pins.contains(&m.id);
+        if ui.button(if pinned { "Unpin" } else { "Pin" }).clicked() {
+            *action = Some(Action::Pin(m.clone(), !pinned));
+            ui.close();
+        }
+    }
     ui.separator();
     if ui.button("Copy text").clicked() {
         ui.ctx().copy_text(text::flatten(&m.body));
