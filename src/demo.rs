@@ -519,6 +519,10 @@ impl Backend for Demo {
         Ok(hits)
     }
 
+    fn pin_message(&self, _conversation: &str, _message: &str, _pinned: bool) -> Result<()> {
+        Ok(())
+    }
+
     fn pin(&self, _conversation: &str, _pinned: bool) -> Result<()> {
         Ok(())
     }

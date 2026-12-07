@@ -932,6 +932,22 @@ impl Backend for Teams {
         Ok(out)
     }
 
+    fn pin_message(&self, conversation: &str, message: &str, pinned: bool) -> Result<()> {
+        // The thread's `pinnedItems`, written back with the message in or out of it
+        // (Graph's pins need a scope the Teams token doesn't have).
+        let chat = http::encode(conversation);
+        let thread = self.chat_service(&format!("/v1/threads/{chat}?view=msnp24Equivalent"))?;
+        let was = thread["properties"]["pinnedItems"].as_str().unwrap_or("[]");
+        log_debug!("pinned items: {was}");
+        let now = crate::model::time::now_ms();
+        let items = parse::repinned(was, message, pinned, &self.my_id(), now);
+        self.chat_write(
+            Method::Put,
+            &format!("/v1/threads/{chat}/properties?name=pinnedItems"),
+            &serde_json::json!({ "pinnedItems": items }),
+        )
+    }
+
     fn picture(&self, picture: &Picture) -> Result<Vec<u8>> {
         match picture {
             // A tenant's own emoji is an object in AMS, by the id after the `;`.

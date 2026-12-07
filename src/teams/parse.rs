@@ -234,6 +234,34 @@ pub fn pinned(thread: &Value) -> Vec<String> {
         .collect()
 }
 
+/// A thread's `pinnedItems` (JSON as text) with `message` taken out, and put in
+/// last when `pinned`: shaped like the pins already there, pinned by `me` at `now`.
+pub fn repinned(items: &str, message: &str, pinned: bool, me: &str, now: i64) -> String {
+    let mut items: Vec<Value> = serde_json::from_str(items).unwrap_or_default();
+    let like = items.last().cloned();
+    items.retain(|i| i["itemId"].as_str() != Some(message));
+    if pinned {
+        let mut item = match like {
+            Some(Value::Object(mut fields)) => {
+                for (key, value) in fields.iter_mut() {
+                    let key = key.to_lowercase();
+                    if key.contains("time") || key.ends_with("at") {
+                        *value = if value.is_string() { Value::String(now.to_string()) } else { Value::from(now) };
+                    } else if key.contains("by") || key.contains("user") {
+                        *value = Value::String(me.to_string());
+                    }
+                }
+                Value::Object(fields)
+            }
+            _ => serde_json::json!({ "pinnedBy": me, "pinnedTime": now }),
+        };
+        item["itemId"] = Value::String(message.to_string());
+        item["itemType"] = Value::String("Message".to_string());
+        items.push(item);
+    }
+    Value::Array(items).to_string()
+}
+
 /// The event a message is, if it is one; a meeting's start is told as its sender's.
 fn event_of(m: &Value, kind: &str, content: &str) -> Option<Event> {
     let mut event = Event::parse(kind, content)?;
@@ -757,6 +785,10 @@ mod tests {
         let thread = json!({"properties": {"pinnedItems": pins}});
         assert_eq!(pinned(&thread), ["1700000000002", "1700000000001"]);
         assert!(pinned(&json!({"properties": {}})).is_empty());
+        let had = r#"[{"itemId":"1","itemType":"Message","pinnedBy":"8:orgid:a","pinnedTime":5}]"#;
+        let both: Vec<Value> = serde_json::from_str(&repinned(had, "2", true, "8:orgid:me", 9)).unwrap();
+        assert_eq!(both[1], json!({"itemId": "2", "itemType": "Message", "pinnedBy": "8:orgid:me", "pinnedTime": 9}));
+        assert_eq!(repinned(had, "1", false, "8:orgid:me", 9), "[]");
     }
 
     #[test]
