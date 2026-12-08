@@ -142,6 +142,9 @@ pub fn conversations(v: &Value) -> Vec<Conversation> {
                 join_url,
                 picture: None,
                 members: Vec::new(),
+                // A message request from someone the user doesn't know: quarantined
+                // until it's accepted (often spam). Teams keeps it out of the chat list.
+                request: c["memberProperties"]["relationshipState"]["inQuarantine"].as_bool() == Some(true),
             })
         })
         .collect()
@@ -609,7 +612,8 @@ pub fn search_hits(v: &Value) -> Vec<SearchHit> {
 
 /// Display names by id from the middle tier's profile answer.
 pub fn profiles(v: &Value) -> Vec<(String, String)> {
-    let list = v["value"].as_array().filter(|a| !a.is_empty()).or(v["resolvedUsers"].as_array());
+    // Teams for personal use's lookup may answer a bare list.
+    let list = v["value"].as_array().filter(|a| !a.is_empty()).or(v["resolvedUsers"].as_array()).or(v.as_array());
     list.into_iter()
         .flatten()
         .filter_map(|p| Some((str_of(p, &["mri"])?.to_string(), str_of(p, &["displayName", "givenName"])?.to_string())))
@@ -618,7 +622,7 @@ pub fn profiles(v: &Value) -> Vec<(String, String)> {
 
 /// `person`'s card from a profile lookup's answer: who they are and their address.
 pub fn profile(v: &Value, person: &str) -> Profile {
-    let list = v["value"].as_array().filter(|a| !a.is_empty()).or(v["resolvedUsers"].as_array());
+    let list = v["value"].as_array().filter(|a| !a.is_empty()).or(v["resolvedUsers"].as_array()).or(v.as_array());
     let found = list.into_iter().flatten().find(|p| p["mri"].as_str() == Some(person));
     let s = |keys: &[&str]| found.and_then(|p| str_of(p, keys)).map(|s| s.trim().to_string()).unwrap_or_default();
     Profile {

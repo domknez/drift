@@ -14,12 +14,13 @@ const PREFIX: &str = "code=";
 /// The sign-in window while it's open, for [`cancel`].
 static WINDOW: Mutex<Option<Child>> = Mutex::new(None);
 
-/// Spawn the sign-in window and block until the user signs in, closes it, or
-/// [`cancel`] closes it.
-pub fn obtain_code() -> Result<String, String> {
+/// Spawn the sign-in window for this kind of account and block until the user signs
+/// in, closes it, or [`cancel`] closes it.
+pub fn obtain_code(account: auth::Account) -> Result<String, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut child = Command::new(exe)
         .arg(ARG)
+        .arg(account.arg())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
@@ -59,6 +60,8 @@ pub fn run_window() {
     use tao::window::WindowBuilder;
     use wry::WebViewBuilder;
 
+    // `drift --login <kind>`: which kind of account (a work or school one if unsaid).
+    let account = std::env::args().skip_while(|a| a != ARG).nth(1).and_then(|a| auth::Account::from_arg(&a)).unwrap_or(auth::Account::Work);
     let event_loop = EventLoop::new();
     let window = WindowBuilder::new()
         .with_title("Sign in to Microsoft Teams")
@@ -66,20 +69,21 @@ pub fn run_window() {
         .build(&event_loop)
         .expect("sign-in window");
     // Incognito: the sign-in lives only in drift's keychain entry, not in a webview profile.
-    let builder = WebViewBuilder::new().with_url(auth::authorize_url()).with_incognito(true).with_navigation_handler(|url: String| {
-        if !url.starts_with(auth::REDIRECT) {
-            return true;
-        }
-        match auth::code_from_redirect(&url) {
-            Some(code) => {
-                let mut out = std::io::stdout().lock();
-                let _ = writeln!(out, "{PREFIX}{code}");
-                let _ = out.flush();
+    let builder =
+        WebViewBuilder::new().with_url(auth::authorize_url(account)).with_incognito(true).with_navigation_handler(move |url: String| {
+            if !url.starts_with(account.redirect()) {
+                return true;
             }
-            None => eprintln!("drift: sign-in ended without a code"),
-        }
-        std::process::exit(0);
-    });
+            match auth::code_from_redirect(account, &url) {
+                Some(code) => {
+                    let mut out = std::io::stdout().lock();
+                    let _ = writeln!(out, "{PREFIX}{code}");
+                    let _ = out.flush();
+                }
+                None => eprintln!("drift: sign-in ended without a code"),
+            }
+            std::process::exit(0);
+        });
     #[cfg(not(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd")))]
     let _webview = builder.build(&window).expect("webview");
     #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))]
