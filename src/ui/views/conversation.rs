@@ -48,7 +48,7 @@ pub enum Action {
     /// Mark the conversation unread from this message on.
     UnreadFrom(String),
     /// See a picture big.
-    View(String),
+    View(crate::ui::workspace::Viewing),
     /// Pick a conversation to forward the message to.
     Forward(Message),
     /// Pin the message in the conversation (true), or unpin it.
@@ -91,7 +91,7 @@ pub fn apply(ui: &Ui, ws: &mut Workspace, action: Action, reply: bool) {
             ws.focus = Some(id);
             ws.focus_scrolled = false;
         }
-        Action::View(url) => ws.viewing = Some(url),
+        Action::View(viewing) => ws.viewing = Some(viewing),
         Action::UnreadFrom(message) => ws.unread_from(ui.ctx(), &message),
         Action::Forward(message) => ws.switcher = Some(super::switcher::Switcher::forwarding(message)),
         Action::Pin(message, pinned) => ws.pin_message(ui.ctx(), &message, pinned),
@@ -1352,7 +1352,10 @@ pub fn bubble(
     let frame = row.inner;
     match clicked.take() {
         Some(widgets::Clicked::Quote(id)) => action = Some(Action::Show(id)),
-        Some(widgets::Clicked::Image(url)) => action = Some(Action::View(url)),
+        Some(widgets::Clicked::Image(url)) => {
+            let (from, at, message) = (m.author.name.clone(), m.at, m.id.clone());
+            action = Some(Action::View(crate::ui::workspace::Viewing { url, from, at, message }));
+        }
         Some(widgets::Clicked::Download(file)) => action = Some(Action::Download(file)),
         Some(widgets::Clicked::Picture(what, url)) => action = Some(Action::Picture(what, url)),
         None => {}

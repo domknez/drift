@@ -5,7 +5,8 @@ use super::style::{colors, metrics, palette, typography as ty};
 use crate::model::{Availability, Block, Card, Inline, Picture, Presence, Reaction};
 use crate::ui::pictures::Pictures;
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, Frame, Margin, Rect, Response, RichText, Sense, Stroke, TextureId, Ui, pos2, vec2,
+    self, Align, Align2, Color32, CornerRadius, Frame, Layout, Margin, Rect, Response, RichText, Sense, Stroke, TextureId, Ui, Vec2, pos2,
+    vec2,
 };
 
 /// One line of text, cut short with "…" where it doesn't fit, its emoji in colour
@@ -444,32 +445,200 @@ fn image(ui: &mut Ui, pictures: &mut Pictures, url: &str, size: Option<(u32, u32
     }
 }
 
-/// A picture over the whole window, as big as fits; a click anywhere or Esc closes
-/// it, a right-click on it has its menu. False once it's closed; what its menu
-/// asked for.
-pub fn lightbox(ctx: &egui::Context, pictures: &mut Pictures, url: &str) -> (bool, Option<PictureAction>) {
-    let Some(texture) = pictures.get(&Picture::Image(url.to_string())) else { return (false, None) };
-    let mut action = None;
-    let natural = ctx.tex_manager().read().meta(texture).map_or(vec2(1.0, 1.0), |m| vec2(m.size[0] as f32, m.size[1] as f32));
-    let mut open = !ctx.input(|i| i.key_pressed(egui::Key::Escape));
+/// How far a picture in the lightbox can be zoomed in: this many of the screen's
+/// pixels for one of its own.
+const ZOOM_MOST: f32 = 8.0;
+/// And out: this much of its size fitted to the window.
+const ZOOM_LEAST: f32 = 0.25;
+/// How much a key or button zooms.
+const ZOOM_STEP: f32 = 1.25;
+/// How much a point scrolled zooms (its exponent): a wheel's notch about 1.2 times.
+const SCROLL_ZOOM: f32 = 0.004;
+/// The lightbox's bar on top: who sent the picture, when, and what can be done.
+const LIGHTBOX_BAR: f32 = 56.0;
+
+/// What the lightbox asks for.
+pub enum Lightbox {
+    /// Copy or save the picture.
+    Picture(PictureAction),
+    /// Show the message it's in.
+    ShowMessage,
+    Close,
+}
+
+/// A picture in the lightbox: how much bigger than fitted to the window, and where
+/// its centre is from the window's.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Zoom {
+    times: f32,
+    pan: Vec2,
+}
+
+impl Zoom {
+    const FITTED: Zoom = Zoom { times: 1.0, pan: Vec2::ZERO };
+
+    /// Zoomed by `by` about `at` (from the centre), up to `most` times fitted.
+    fn by(self, by: f32, at: Vec2, most: f32) -> Zoom {
+        let times = (self.times * by).clamp(ZOOM_LEAST, most.max(1.0));
+        // The point under `at` stays under it.
+        Zoom { times, pan: at - (at - self.pan) * (times / self.times) }
+    }
+
+    /// Kept in view: centred along a side it fits, its edges no further in than the
+    /// view's along one it doesn't.
+    fn kept(self, size: Vec2, room: Vec2) -> Zoom {
+        let side = |pan: f32, size: f32, room: f32| if size <= room { 0.0 } else { pan.clamp(-(size - room) / 2.0, (size - room) / 2.0) };
+        Zoom { pan: vec2(side(self.pan.x, size.x, room.x), side(self.pan.y, size.y, room.y)), ..self }
+    }
+}
+
+/// A picture big, over everything, under a bar with who sent it and when, a link to
+/// its message, zooming and saving. It's shown at its full size (`full`) once that's
+/// in, the message's `url` until then. Pinch or the scroll wheel (or + and −) zooms
+/// it about the pointer, dragging moves it, a double click or 0 fits it again.
+/// Esc, the back arrow or a click beside it closes it; its right-click menu copies
+/// or saves it.
+pub fn lightbox(ctx: &egui::Context, pictures: &mut Pictures, url: &str, full: &str, from: &str, when: &str) -> Option<Lightbox> {
+    let texture = pictures.get(&Picture::Image(full.to_string())).or_else(|| pictures.get(&Picture::Image(url.to_string())));
+    let mut asked = ctx.input(|i| i.key_pressed(egui::Key::Escape)).then_some(Lightbox::Close);
+    let id = egui::Id::unique("lightbox-zoom").with(url);
     egui::Area::new(egui::Id::unique("lightbox")).order(egui::Order::Foreground).fixed_pos(egui::Pos2::ZERO).show(ctx, |ui| {
         let screen = ctx.content_rect();
-        let response = ui.allocate_rect(screen, Sense::click());
-        ui.painter().rect_filled(screen, CornerRadius::ZERO, Color32::from_black_alpha(215));
-        let room = screen.shrink(40.0).size();
-        let scale = (room.x / natural.x).min(room.y / natural.y).min(1.0);
-        let rect = Rect::from_center_size(screen.center(), natural * scale);
-        egui::Image::new((texture, rect.size())).corner_radius(8).paint_at(ui, rect);
-        if response.clicked() {
-            open = false;
+        let backdrop = ui.allocate_rect(screen, Sense::click());
+        ui.painter().rect_filled(screen, CornerRadius::ZERO, Color32::from_black_alpha(225));
+        let bar = Rect::from_min_size(screen.min, vec2(screen.width(), LIGHTBOX_BAR));
+        let view = Rect::from_min_max(pos2(screen.left(), bar.bottom()), screen.max);
+        let mut zoom = ui.data(|d| d.get_temp::<Zoom>(id)).unwrap_or(Zoom::FITTED);
+        let mut fit = 1.0;
+        let mut on_picture = None;
+
+        if let Some(texture) = texture {
+            // Its size in points: a pixel of it a pixel of the screen at 100%, sharp on
+            // a Retina screen too.
+            let pixels = ctx.tex_manager().read().meta(texture).map_or(vec2(1.0, 1.0), |m| vec2(m.size[0] as f32, m.size[1] as f32));
+            let natural = pixels / ctx.pixels_per_point();
+            let room = view.shrink(32.0).size();
+            fit = (room.x / natural.x).min(room.y / natural.y).min(1.0);
+            let most = ZOOM_MOST / fit;
+            let rect = Rect::from_center_size(view.center() + zoom.pan, natural * fit * zoom.times);
+            let picture = ui.interact(rect, ui.scope_id().with("lightbox-picture"), Sense::click_and_drag());
+            let pointer = ui.input(|i| i.pointer.hover_pos()).map_or(Vec2::ZERO, |at| at - view.center());
+            // Pinch, or the scroll wheel (up zooms in); scrolling sideways moves it.
+            let (pinch, scroll) = ui.input(|i| (i.zoom_delta(), i.smooth_scroll_delta));
+            if pinch != 1.0 {
+                zoom = zoom.by(pinch, pointer, most);
+            } else if scroll.y != 0.0 {
+                zoom = zoom.by((scroll.y * SCROLL_ZOOM).exp(), pointer, most);
+            }
+            zoom.pan.x += scroll.x;
+            if picture.dragged() {
+                zoom.pan += picture.drag_delta();
+            }
+            if picture.double_clicked() {
+                zoom = if zoom.times > 1.01 { Zoom::FITTED } else { zoom.by(2.0, pointer, most) };
+            }
+            ui.input(|i| {
+                if i.key_pressed(egui::Key::Plus) || i.key_pressed(egui::Key::Equals) {
+                    zoom = zoom.by(ZOOM_STEP, Vec2::ZERO, most);
+                }
+                if i.key_pressed(egui::Key::Minus) {
+                    zoom = zoom.by(1.0 / ZOOM_STEP, Vec2::ZERO, most);
+                }
+                if i.key_pressed(egui::Key::Num0) {
+                    zoom = Zoom::FITTED;
+                }
+            });
+            zoom = zoom.kept(natural * fit * zoom.times, view.size());
+            let rect = Rect::from_center_size(view.center() + zoom.pan, natural * fit * zoom.times);
+            let mut clipped = ui.new_child(egui::UiBuilder::new().max_rect(view));
+            clipped.set_clip_rect(view);
+            egui::Image::new((texture, rect.size())).corner_radius(6).paint_at(&clipped, rect);
+            if picture.hovered() && zoom.times > 1.0 {
+                ctx.set_cursor_icon(if picture.dragged() { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
+            }
+            on_picture = Some(picture);
+        } else {
+            ui.put(Rect::from_center_size(view.center(), vec2(32.0, 32.0)), egui::Spinner::new().size(28.0).color(Color32::from_gray(200)));
         }
-        let on_picture = ui.interact(rect, ui.scope_id().with("lightbox-picture"), Sense::click());
-        action = picture_menu(&on_picture, false).1;
-        if on_picture.clicked() {
-            open = false;
+
+        // The bar: back, who and when (and the message), zooming and saving.
+        ui.painter().rect_filled(bar, CornerRadius::ZERO, Color32::from_rgb(0x1f, 0x1f, 0x22));
+        let mut row =
+            ui.new_child(egui::UiBuilder::new().max_rect(bar.shrink2(vec2(14.0, 0.0))).layout(Layout::left_to_right(Align::Center)));
+        row.spacing_mut().item_spacing.x = 6.0;
+        if dark_button(&mut row, Icon::Back, "Back (Esc)").clicked() {
+            asked = Some(Lightbox::Close);
+        }
+        row.add_space(8.0);
+        row.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.add(egui::Label::new(RichText::new(from).font(ty::small_strong()).color(Color32::from_gray(240))).selectable(false));
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let faint = Color32::from_gray(160);
+                ui.add(egui::Label::new(RichText::new(format!("Image · {when} ·")).font(ty::meta()).color(faint)).selectable(false));
+                let link = ui
+                    .add(
+                        egui::Label::new(RichText::new("Show message").font(ty::meta()).color(colors().accent))
+                            .sense(Sense::click())
+                            .selectable(false),
+                    )
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                if link.clicked() {
+                    asked = Some(Lightbox::ShowMessage);
+                }
+            });
+        });
+        row.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            if dark_button(ui, Icon::Download, "Save…").clicked() {
+                asked = Some(Lightbox::Picture(PictureAction::Save));
+            }
+            let (top, bottom) = (bar.top() + 16.0, bar.bottom() - 16.0);
+            ui.add_space(4.0);
+            let (line, _) = ui.allocate_exact_size(vec2(1.0, bottom - top), Sense::hover());
+            ui.painter().vline(line.center().x, line.y_range(), Stroke::new(1.0, Color32::from_gray(80)));
+            ui.add_space(4.0);
+            let most = ZOOM_MOST / fit;
+            if dark_button(ui, Icon::ZoomIn, "Zoom in (+)").clicked() {
+                zoom = zoom.by(ZOOM_STEP, Vec2::ZERO, most);
+            }
+            if dark_button(ui, Icon::ZoomOut, "Zoom out (−)").clicked() {
+                zoom = zoom.by(1.0 / ZOOM_STEP, Vec2::ZERO, most);
+            }
+            if dark_button(ui, Icon::Fit, "Fit to the window (0)").clicked() {
+                zoom = Zoom::FITTED;
+            }
+            let percent = format!("{:.0}%", fit * zoom.times * 100.0);
+            ui.add(egui::Label::new(RichText::new(percent).font(ty::meta()).color(Color32::from_gray(170))).selectable(false));
+        });
+        ui.data_mut(|d| d.insert_temp(id, zoom));
+
+        if backdrop.clicked() && backdrop.interact_pointer_pos().is_some_and(|at| view.contains(at)) {
+            asked = Some(Lightbox::Close);
+        }
+        if let Some(picture) = &on_picture
+            && let Some(action) = picture_menu(picture, false).1
+        {
+            asked = Some(Lightbox::Picture(action));
         }
     });
-    (open, action)
+    if matches!(asked, Some(Lightbox::Close | Lightbox::ShowMessage)) {
+        ctx.data_mut(|d| d.remove::<Zoom>(id));
+    }
+    asked
+}
+
+/// An icon button on the lightbox's dark bar, light whatever the theme.
+fn dark_button(ui: &mut Ui, icon: Icon, hint: &str) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::click());
+    control(ui, &response, egui::Role::Button, hint);
+    if response.hovered() {
+        ui.painter().rect_filled(rect, CornerRadius::same(8), Color32::from_white_alpha(22));
+    }
+    let color = if response.hovered() { Color32::WHITE } else { Color32::from_gray(210) };
+    icons::paint(ui.painter(), Rect::from_center_size(rect.center(), vec2(18.0, 18.0)), icon, color);
+    response.on_hover_text(hint)
 }
 
 /// A quote (or the message a reply quotes): a tinted box with an accent edge, the
@@ -768,6 +937,22 @@ pub fn reactions(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn zooms_about_the_pointer_and_stays_on_screen() {
+        use super::{Vec2, ZOOM_LEAST, Zoom, vec2};
+        // The point under the pointer stays under it.
+        let at = vec2(100.0, -40.0);
+        let z = Zoom::FITTED.by(2.0, at, 16.0);
+        assert_eq!(z.times, 2.0);
+        assert_eq!(at - z.pan, at * 2.0);
+        // Never past the limits.
+        assert_eq!(Zoom::FITTED.by(1000.0, Vec2::ZERO, 16.0).times, 16.0);
+        assert_eq!(Zoom::FITTED.by(0.001, Vec2::ZERO, 16.0).times, ZOOM_LEAST);
+        // Centred where it fits, edges no further in than the view's where it doesn't.
+        let kept = Zoom { times: 2.0, pan: vec2(900.0, 50.0) }.kept(vec2(1600.0, 400.0), vec2(1000.0, 800.0));
+        assert_eq!(kept.pan, vec2(300.0, 0.0));
+    }
 
     #[test]
     fn says_who_reacted() {

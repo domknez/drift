@@ -157,13 +157,20 @@ pub fn workspace(ui: &mut egui::Ui, ws: &mut Workspace, look: Look, updates: &Up
     profile::show(ui.ctx(), ws);
     call::show(ui.ctx(), ws);
     start_up(ui.ctx(), ws);
-    if let Some(url) = ws.viewing.clone() {
-        let (open, action) = super::widgets::lightbox(ui.ctx(), &mut ws.pictures, &url);
-        if let Some(action) = action {
-            ws.picture(ui.ctx(), &url, action);
-        }
-        if !open {
-            ws.viewing = None;
+    if let Some(viewing) = ws.viewing.clone() {
+        let now = crate::model::time::now_ms();
+        let when = format!("{} {}", crate::model::time::day(viewing.at, now), crate::model::time::clock(viewing.at));
+        let full = crate::teams::full_size(&viewing.url);
+        let asked = super::widgets::lightbox(ui.ctx(), &mut ws.pictures, &viewing.url, &full, &viewing.from, &when);
+        match asked {
+            Some(super::widgets::Lightbox::Picture(action)) => ws.picture(ui.ctx(), &full, action),
+            Some(super::widgets::Lightbox::ShowMessage) => {
+                ws.focus = Some(viewing.message.clone());
+                ws.focus_scrolled = false;
+                ws.viewing = None;
+            }
+            Some(super::widgets::Lightbox::Close) => ws.viewing = None,
+            None => {}
         }
     }
     request

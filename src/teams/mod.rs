@@ -1270,6 +1270,17 @@ fn file_cards(files: &[Upload]) -> Value {
     )
 }
 
+/// A picture in a message at its full size: AMS keeps a smaller view (`imgo`) for
+/// messages. Any other address is as it is.
+pub fn full_size(url: &str) -> String {
+    match url.split_once("/views/imgo") {
+        Some((object, rest)) if is_ams(url) && (rest.is_empty() || rest.starts_with('?')) => {
+            format!("{object}/views/imgpsh_fullsize_anim{rest}")
+        }
+        _ => url.to_string(),
+    }
+}
+
 /// Whether `url` is AMS, where pictures in messages are kept and which takes the
 /// skype token: HTTPS to one of its hosts, judged by the parsed host (a link in a
 /// message is anyone's, and the token must go nowhere else).
@@ -1287,6 +1298,17 @@ fn is_ams(url: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn shows_pictures_at_their_full_size() {
+        let small = "https://us-api.asm.skype.com/v1/objects/0-wus-d1-abc/views/imgo";
+        assert_eq!(full_size(small), "https://us-api.asm.skype.com/v1/objects/0-wus-d1-abc/views/imgpsh_fullsize_anim");
+        assert_eq!(full_size("https://example.com/views/imgo"), "https://example.com/views/imgo");
+        assert_eq!(
+            full_size("https://us-api.asm.skype.com/v1/objects/x/views/imgt1_anim"),
+            "https://us-api.asm.skype.com/v1/objects/x/views/imgt1_anim"
+        );
+    }
+
     #[test]
     fn tells_links_drift_shows_itself() {
         assert_eq!(

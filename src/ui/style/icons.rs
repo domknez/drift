@@ -51,6 +51,14 @@ pub enum Icon {
     Phone,
     /// A push pin: a pinned message.
     Pin,
+    /// An arrow to the left: back.
+    Back,
+    /// A magnifier with a plus: zoom in.
+    ZoomIn,
+    /// A magnifier with a minus: zoom out.
+    ZoomOut,
+    /// Four corners: fit to the window.
+    Fit,
 }
 
 /// Paint `icon` into the square `rect`.
@@ -191,6 +199,24 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             line(&[(14.0, 3.0), (21.0, 10.0)]);
             line(&[(15.5, 4.5), (11.5, 8.5), (7.5, 9.0), (15.0, 16.5), (15.5, 12.5), (19.5, 8.5)]);
             line(&[(11.2, 12.8), (4.0, 20.0)]);
+        }
+        Icon::Back => {
+            line(&[(20.0, 12.0), (4.5, 12.0)]);
+            line(&[(10.5, 6.0), (4.5, 12.0), (10.5, 18.0)]);
+        }
+        Icon::ZoomIn | Icon::ZoomOut => {
+            circle(10.5, 10.5, 6.5);
+            line(&[(15.5, 15.5), (20.5, 20.5)]);
+            line(&[(7.5, 10.5), (13.5, 10.5)]);
+            if icon == Icon::ZoomIn {
+                line(&[(10.5, 7.5), (10.5, 13.5)]);
+            }
+        }
+        Icon::Fit => {
+            line(&[(4.0, 9.0), (4.0, 4.0), (9.0, 4.0)]);
+            line(&[(15.0, 4.0), (20.0, 4.0), (20.0, 9.0)]);
+            line(&[(20.0, 15.0), (20.0, 20.0), (15.0, 20.0)]);
+            line(&[(9.0, 20.0), (4.0, 20.0), (4.0, 15.0)]);
         }
         Icon::File => {
             line(&[(14.0, 3.0), (6.0, 3.0), (6.0, 21.0), (19.0, 21.0), (19.0, 8.0), (14.0, 3.0), (14.0, 8.0), (19.0, 8.0)]);

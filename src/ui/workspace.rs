@@ -257,8 +257,8 @@ pub struct Workspace {
     pub recent_emoji: Option<Vec<String>>,
     /// The height of the text in the composer and in the thread's (as last drawn).
     pub composer_text: [f32; 2],
-    /// The picture shown over the window, by its URL.
-    pub viewing: Option<String>,
+    /// The picture shown over the window.
+    pub viewing: Option<Viewing>,
     /// The conversation last drawn (its first drawing is laid out once unseen, so it
     /// opens at its newest messages without a flash of its oldest).
     pub drawn: Option<ConversationId>,
@@ -272,6 +272,18 @@ pub struct Workspace {
     badge: Option<usize>,
     /// New messages shown in the corner while drift is in front.
     pub toasts: super::toasts::Toasts,
+}
+
+/// A picture shown over the window: where it is, and the message it's in.
+#[derive(Clone, Debug)]
+pub struct Viewing {
+    pub url: String,
+    /// Who sent it.
+    pub from: String,
+    /// When it was sent (ms).
+    pub at: i64,
+    /// The message it's in, by its id.
+    pub message: String,
 }
 
 /// Work done behind the UI, and what its failing means for the user.
