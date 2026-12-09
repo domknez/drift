@@ -23,6 +23,10 @@ const ABOVE: f32 = 8.0;
 const BELOW: f32 = 22.0;
 /// The "replying to" / "editing" line above the composer.
 const BANNER: f32 = 44.0;
+/// The height of the row of files waiting to go: a card (46) and the gap above it.
+const CHIPS: f32 = 52.0;
+/// How wide a waiting file's name gets before it's cut.
+const CHIP_NAME: f32 = 260.0;
 /// The reactions offered on right-click.
 const QUICK_REACTIONS: [(&str, &str); 6] =
     [("like", "👍"), ("heart", "❤"), ("laugh", "😆"), ("surprised", "😮"), ("sad", "😢"), ("praying", "🙏")];
@@ -129,7 +133,7 @@ fn focus_composer(ui: &Ui, reply: bool) {
 pub fn composer_height(ws: &Workspace, reply: bool) -> f32 {
     let banner = ws.quoting.as_ref().is_some_and(|(r, _)| *r == reply) || ws.editing.as_ref().is_some_and(|(r, _)| *r == reply);
     let pictures = ws.attachments.iter().any(|(r, _)| *r == reply);
-    ABOVE + box_height(ws, reply) + BELOW + if banner { BANNER } else { 0.0 } + if pictures { BANNER } else { 0.0 }
+    ABOVE + box_height(ws, reply) + BELOW + if banner { BANNER } else { 0.0 } + if pictures { CHIPS } else { 0.0 }
 }
 
 /// The box's height for the text typed (as tall as it was last drawn).
@@ -1689,19 +1693,18 @@ pub fn composer(ui: &mut Ui, ws: &mut Workspace, rect: Rect, hint: &str, reply: 
                 ui.add(egui::Label::new(job).truncate().selectable(false));
             });
         });
-        rect.min.y += BANNER - 4.0;
+        rect.min.y += BANNER;
     }
 
     // Pictures waiting to go, as chips with their name, size and ×.
     if ws.attachments.iter().any(|(r, _)| *r == reply) {
         let line = Rect::from_min_max(
             pos2(rect.left() + metrics::PAGE_PAD, rect.top() + 6.0),
-            pos2(rect.right() - metrics::PAGE_PAD, rect.top() + BANNER),
+            pos2(rect.right() - metrics::PAGE_PAD, rect.top() + CHIPS),
         );
-        // Each chip as tall as its × (30): centred in the line, a chip came out taller
-        // than it, and each one lower than the one before, onto the box below.
+        // Each as a card like a file in a message: its kind's tile, name and size, ×.
         let mut row = ui.new_child(egui::UiBuilder::new().max_rect(line).layout(Layout::left_to_right(Align::Min)));
-        row.spacing_mut().item_spacing.x = 6.0;
+        row.spacing_mut().item_spacing.x = 8.0;
         let mut remove = None;
         for (i, (r, a)) in ws.attachments.iter().enumerate() {
             if *r != reply {
@@ -1709,18 +1712,28 @@ pub fn composer(ui: &mut Ui, ws: &mut Workspace, rect: Rect, hint: &str, reply: 
             }
             Frame::new()
                 .fill(p.surface)
-                .corner_radius(CornerRadius::same(10))
-                .inner_margin(Margin { left: 10, right: 0, top: 0, bottom: 0 })
+                .corner_radius(CornerRadius::same(12))
+                .inner_margin(Margin { left: 8, right: 6, top: 8, bottom: 8 })
                 .show(&mut row, |ui| {
                     ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
+                        ui.spacing_mut().item_spacing.x = 10.0;
                         let (icon, about) = match a.picture {
                             Some((_, (w, h))) => (Icon::Image, format!("{w}×{h}")),
                             None => (Icon::File, size_text(a.bytes.len())),
                         };
-                        widgets::icon(ui, icon, 15.0, p.accent);
-                        ui.label(RichText::new(&a.name).font(ty::small_strong()).color(p.text));
-                        ui.label(RichText::new(about).font(ty::meta()).color(p.faint));
+                        let (tile, _) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::hover());
+                        ui.painter().rect_filled(tile, CornerRadius::same(8), p.selected);
+                        icons::paint(ui.painter(), Rect::from_center_size(tile.center(), vec2(16.0, 16.0)), icon, p.accent);
+                        ui.vertical(|ui| {
+                            ui.set_max_width(CHIP_NAME);
+                            ui.spacing_mut().item_spacing.y = 1.0;
+                            ui.add(
+                                egui::Label::new(RichText::new(&a.name).font(ty::small_strong()).color(p.text))
+                                    .truncate()
+                                    .selectable(false),
+                            );
+                            ui.add(egui::Label::new(RichText::new(about).font(ty::meta()).color(p.faint)).selectable(false));
+                        });
                         if widgets::icon_button(ui, Icon::Close, "Remove").clicked() {
                             remove = Some(i);
                         }
@@ -1730,7 +1743,7 @@ pub fn composer(ui: &mut Ui, ws: &mut Workspace, rect: Rect, hint: &str, reply: 
         if let Some(i) = remove {
             ws.attachments.remove(i);
         }
-        rect.min.y += BANNER - 4.0;
+        rect.min.y += CHIPS;
     }
 
     let inner = Rect::from_min_max(
