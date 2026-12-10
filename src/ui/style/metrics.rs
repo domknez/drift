@@ -12,6 +12,8 @@ pub const PANEL_RADIUS: u8 = 16;
 pub const LIST_WIDTH: f32 = 300.0;
 pub const LIST_NARROWEST: f32 = 220.0;
 pub const LIST_WIDEST: f32 = 640.0;
+/// The list as a rail: the pictures alone.
+pub const RAIL: f32 = 60.0;
 /// The thread on the right.
 pub const THREAD_WIDTH: f32 = 380.0;
 /// The conversation beside an open thread at its narrowest; narrower, the thread

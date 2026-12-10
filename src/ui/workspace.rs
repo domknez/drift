@@ -199,6 +199,8 @@ pub struct Workspace {
     pub suggestion: usize,
     /// How wide the list is (dragged by the user, kept in the settings).
     pub list_width: f32,
+    /// The list in full, as a rail of pictures, or hidden.
+    pub sidebar: crate::settings::Sidebar,
     /// Someone calling (answered on another device, or called back from here).
     pub ringing: Option<Ringing>,
     /// The caller's sign-in address, for calling them back: the call's id with it.
@@ -528,6 +530,7 @@ impl Workspace {
             address_load: Load::Idle,
             rang_at: None,
             list_width: crate::ui::style::metrics::LIST_WIDTH,
+            sidebar: crate::settings::Sidebar::Full,
             suggestion: 0,
             typing: HashMap::new(),
             typing_sent: None,
@@ -775,6 +778,16 @@ impl Workspace {
     }
 
     /// Show the New chat panel, empty.
+    /// Show the list as `look`. The rail and the hidden list are for chats, so they
+    /// go to Chats (out of a panel in the list, like a new chat).
+    pub fn set_sidebar(&mut self, look: crate::settings::Sidebar) {
+        self.sidebar = look;
+        if look != crate::settings::Sidebar::Full {
+            self.section = Section::Chats;
+            self.side = Side::List;
+        }
+    }
+
     pub fn new_chat(&mut self) {
         self.new_chat = NewChat::default();
         self.side = Side::NewChat;

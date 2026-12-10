@@ -76,6 +76,30 @@ impl Appearance {
     }
 }
 
+/// How much room the list takes beside the conversation: all of it, a narrow rail
+/// of pictures, or none.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Sidebar {
+    #[default]
+    Full,
+    Rail,
+    Hidden,
+}
+
+impl Sidebar {
+    pub fn key(self) -> &'static str {
+        match self {
+            Sidebar::Full => "full",
+            Sidebar::Rail => "rail",
+            Sidebar::Hidden => "hidden",
+        }
+    }
+
+    fn from_key(k: &str) -> Option<Sidebar> {
+        [Sidebar::Full, Sidebar::Rail, Sidebar::Hidden].into_iter().find(|s| s.key() == k)
+    }
+}
+
 /// A choice kept by its key in the settings file.
 macro_rules! choice {
     ($(#[$doc:meta])* $name:ident { $($(#[$vdoc:meta])* $variant:ident => $key:literal),+ $(,)? }) => {
@@ -241,6 +265,8 @@ pub struct Prefs {
     pub text_size: u16,
     /// How wide the list is (points); None for drift's default.
     pub list_width: Option<u16>,
+    /// The list in full, as a rail of pictures, or hidden.
+    pub sidebar: Sidebar,
     /// The conversation open last (its id).
     pub conversation: Option<String>,
     /// The conversations open in tabs, in their order.
@@ -287,6 +313,7 @@ impl Prefs {
             accent: get("accent").and_then(Accent::from_key).unwrap_or(Accent::Violet),
             text_size: get("text_size").and_then(|v| v.parse().ok()).filter(|s| TEXT_SIZES.contains(s)).unwrap_or(100),
             list_width: get("list_width").and_then(|v| v.parse().ok()),
+            sidebar: get("sidebar").and_then(Sidebar::from_key).unwrap_or_default(),
             conversation: get("conversation").map(str::to_string),
             notifications: get("notifications") != Some("false"),
             auto_update: get("auto_update") != Some("false"),
@@ -366,7 +393,7 @@ impl Prefs {
         }
     }
 
-    fn values(&self) -> [(&'static str, String); 26] {
+    fn values(&self) -> [(&'static str, String); 27] {
         let flag = |on: bool| if on { "true" } else { "false" }.to_string();
         let o = &self.options;
         let hidden_tabs: Vec<&str> = [(o.activity_tab, "activity"), (o.teams_tab, "teams"), (o.calendar_tab, "calendar")]
@@ -405,6 +432,7 @@ impl Prefs {
             ("notifications", if self.notifications { "true" } else { "false" }.into()),
             ("recent_emoji", self.recent_emoji.join(",")),
             ("requests_seen", if self.requests_seen > 0 { self.requests_seen.to_string() } else { String::new() }),
+            ("sidebar", if self.sidebar == Sidebar::Full { String::new() } else { self.sidebar.key().into() }),
             ("tabs", self.tabs.join(",")),
             ("text_size", self.text_size.to_string()),
             ("theme", self.theme.key().into()),
@@ -432,7 +460,7 @@ fn merge(text: &str, changes: &[(&str, String)]) -> String {
 mod tests {
     use super::*;
 
-    const SAVED: &str = "accent=teal\nauto_update=false\nchannel_posts=false\ncompact=true\nconversation=19:abc@thread.v2\ndark_theme=slate\nemoticons=false\nfolded=meetings,team:19:t@thread.tacv2\nfollowing=19:prs@thread.tacv2\nhidden=19:old@thread.v2|1793000000000\nhidden_tabs=teams,calendar\nlight_theme=cool\nlist_previews=false\nlist_width=360\nmarkdown_hints=false\nmuted=19:x@thread.v2,19:y\nnotification_sound=false\nnotification_text=false\nnotifications=false\npaused_until=1793000000000\nrecent_emoji=yes,wave;0-weu-d1-abc\nrequests_seen=1793000000000\nsend_with=cmd-enter\ntabs=19:abc@thread.v2,19:x@thread.v2\ntext_size=110\ntheme=light\n";
+    const SAVED: &str = "accent=teal\nauto_update=false\nchannel_posts=false\ncompact=true\nconversation=19:abc@thread.v2\ndark_theme=slate\nemoticons=false\nfolded=meetings,team:19:t@thread.tacv2\nfollowing=19:prs@thread.tacv2\nhidden=19:old@thread.v2|1793000000000\nhidden_tabs=teams,calendar\nlight_theme=cool\nlist_previews=false\nlist_width=360\nmarkdown_hints=false\nmuted=19:x@thread.v2,19:y\nnotification_sound=false\nnotification_text=false\nnotifications=false\npaused_until=1793000000000\nrecent_emoji=yes,wave;0-weu-d1-abc\nrequests_seen=1793000000000\nsend_with=cmd-enter\nsidebar=rail\ntabs=19:abc@thread.v2,19:x@thread.v2\ntext_size=110\ntheme=light\n";
 
     #[test]
     fn reads_a_saved_file() {
@@ -443,6 +471,7 @@ mod tests {
         assert_eq!(p.following, ["19:prs@thread.tacv2"]);
         assert_eq!((p.light_theme, p.dark_theme, p.accent, p.text_size), (Theme::Cool, Theme::Slate, Accent::Teal, 110));
         assert_eq!(p.list_width, Some(360));
+        assert_eq!(p.sidebar, Sidebar::Rail);
         let o = p.options;
         assert!(o.activity_tab && !o.teams_tab && !o.calendar_tab);
         assert!(o.compact && !o.list_previews && !o.sound && !o.notification_text && !o.channel_posts);

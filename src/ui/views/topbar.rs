@@ -2,7 +2,7 @@
 //! unread, search, today's meeting with Join, and the user's menu.
 
 use crate::model::{Availability, Conversation, Directory, Kind, Picture, Status, time};
-use crate::settings::Theme;
+use crate::settings::{Sidebar, Theme};
 use crate::ui::app::Request;
 use crate::ui::style::icons::{self, Icon};
 use crate::ui::style::palette;
@@ -27,7 +27,34 @@ pub fn show(ui: &mut Ui, ws: &mut Workspace, updates: &Updates) -> Option<Reques
     let word_w = word.size().x;
     ui.painter().galley(pos2(x, cy - word.size().y / 2.0), word, p.text);
     ui.painter().galley(pos2(x + word_w, cy - dot.size().y / 2.0), dot, p.accent);
-    x += word_w + 34.0;
+    x += word_w + 14.0;
+
+    // The list's look: a click goes between the list and the rail; more in its menu.
+    let at = Rect::from_min_size(pos2(x, cy - 15.0), vec2(30.0, 30.0));
+    let mut c = ui.new_child(egui::UiBuilder::new().max_rect(at));
+    let keys = ui.ctx().format_shortcut(&egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Backslash));
+    let hint = match ws.sidebar {
+        Sidebar::Full => format!("Narrow the list to pictures ({keys})"),
+        _ => format!("Show the list ({keys})"),
+    };
+    let response = widgets::icon_button(&mut c, Icon::Sidebar, &hint);
+    if response.clicked() {
+        ws.set_sidebar(super::next_sidebar(ws.sidebar, false));
+    }
+    response.context_menu(|ui| {
+        let hide =
+            ui.ctx().format_shortcut(&egui::KeyboardShortcut::new(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::Backslash));
+        for (look, label, keys) in
+            [(Sidebar::Full, "The list", String::new()), (Sidebar::Rail, "Pictures only", keys.clone()), (Sidebar::Hidden, "Hidden", hide)]
+        {
+            let button = egui::Button::selectable(ws.sidebar == look, label).shortcut_text(keys);
+            if ui.add(button).clicked() {
+                ws.set_sidebar(look);
+                ui.close();
+            }
+        }
+    });
+    x = at.right() + 14.0;
 
     // Tabs.
     // A count where each item matters (activity, chats); a dot for channels, as

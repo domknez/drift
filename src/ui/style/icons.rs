@@ -61,6 +61,8 @@ pub enum Icon {
     Fit,
     /// A pencil over a page: a new chat.
     Compose,
+    /// A window with a panel down its left: the list beside the conversation.
+    Sidebar,
 }
 
 /// Paint `icon` into the square `rect`.
@@ -219,6 +221,10 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             line(&[(15.0, 4.0), (20.0, 4.0), (20.0, 9.0)]);
             line(&[(20.0, 15.0), (20.0, 20.0), (15.0, 20.0)]);
             line(&[(9.0, 20.0), (4.0, 20.0), (4.0, 15.0)]);
+        }
+        Icon::Sidebar => {
+            line(&[(5.5, 4.5), (18.5, 4.5), (20.0, 6.0), (20.0, 18.0), (18.5, 19.5), (5.5, 19.5), (4.0, 18.0), (4.0, 6.0), (5.5, 4.5)]);
+            line(&[(9.5, 4.5), (9.5, 19.5)]);
         }
         Icon::Compose => {
             line(&[(11.0, 4.5), (5.5, 4.5), (4.5, 5.5), (4.5, 18.5), (5.5, 19.5), (18.5, 19.5), (19.5, 18.5), (19.5, 13.0)]);

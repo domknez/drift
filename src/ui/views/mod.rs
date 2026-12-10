@@ -6,6 +6,7 @@ pub mod conversation;
 pub mod emoji_picker;
 pub mod list;
 pub mod profile;
+mod rail;
 pub mod remind;
 pub mod settings;
 mod shortcuts;
@@ -19,8 +20,8 @@ pub mod topbar;
 use super::app::Request;
 use super::style::{colors, metrics};
 use super::updates::Updates;
-use super::workspace::Workspace;
-use crate::settings::Look;
+use super::workspace::{Section, Side, Workspace};
+use crate::settings::{Look, Sidebar};
 use eframe::egui::{self, CornerRadius, Frame, Rect, ViewportCommand, pos2, vec2};
 
 /// The signed-in window: the top bar, then the list, the conversation, and the
@@ -33,7 +34,6 @@ pub fn workspace(ui: &mut egui::Ui, ws: &mut Workspace, look: Look, updates: &Up
     }
     // ⌘1–⌘4: the tabs, in the top bar's order (those shown). One turned off while
     // it was open gives way to Chats.
-    use super::workspace::Section;
     let tabs = ws.tabs();
     if !tabs.contains(&ws.section) {
         ws.section = Section::Chats;
@@ -101,13 +101,13 @@ pub fn workspace(ui: &mut egui::Ui, ws: &mut Workspace, look: Look, updates: &Up
             ws.step_tab(1);
         }
     }
-    // ⌥[ and ⌥]: back and forward through the conversations opened, by where the
-    // keys are (⌥š and ⌥đ on a Croatian keyboard); the mouse's back and forward too.
+    // ⌘[ and ⌘] (or ⌥): back and forward through the conversations opened, by where
+    // the keys are (š and đ on a Croatian keyboard); the mouse's back and forward too.
     let step = ui.input_mut(|i| {
         let mut to = None;
         i.events.retain(|e| match e {
             egui::Event::Key { key, physical_key, pressed, modifiers, .. }
-                if modifiers.alt && !modifiers.command && !modifiers.ctrl && !modifiers.shift =>
+                if modifiers.alt != modifiers.command && !modifiers.ctrl && !modifiers.shift =>
             {
                 match physical_key.unwrap_or(*key) {
                     egui::Key::OpenBracket => {
@@ -128,17 +128,36 @@ pub fn workspace(ui: &mut egui::Ui, ws: &mut Workspace, look: Look, updates: &Up
             i.events.retain(|e| !matches!(e, egui::Event::Text(_)));
         }
         to.or_else(|| {
-            if i.pointer.button_pressed(egui::PointerButton::Extra1) {
-                Some(false)
-            } else if i.pointer.button_pressed(egui::PointerButton::Extra2) {
-                Some(true)
-            } else {
-                None
-            }
+            i.events.iter().find_map(|e| match e {
+                egui::Event::PointerButton { button: egui::PointerButton::Extra1, pressed: true, .. } => Some(false),
+                egui::Event::PointerButton { button: egui::PointerButton::Extra2, pressed: true, .. } => Some(true),
+                _ => None,
+            })
         })
     });
     if let Some(forward) = step {
+        crate::log_debug!("going {}", if forward { "forward" } else { "back" });
         ws.go(forward);
+    }
+    // ⌘\\: the list as a rail and back; ⌘⇧\\: hidden and back. By where the key is
+    // (ž on a Croatian keyboard).
+    let side = ui.input_mut(|i| {
+        let mut asked = None;
+        i.events.retain(|e| match e {
+            egui::Event::Key { key, physical_key, pressed, modifiers, .. }
+                if modifiers.command && !modifiers.alt && physical_key.unwrap_or(*key) == egui::Key::Backslash =>
+            {
+                if *pressed {
+                    asked = asked.or(Some(modifiers.shift));
+                }
+                false
+            }
+            _ => true,
+        });
+        asked
+    });
+    if let Some(hide) = side {
+        ws.set_sidebar(next_sidebar(ws.sidebar, hide));
     }
     // ⌘/: the keyboard shortcuts.
     if ui.input_mut(|i| i.consume_shortcut(&shortcuts::opener())) {
@@ -171,7 +190,15 @@ pub fn workspace(ui: &mut egui::Ui, ws: &mut Workspace, look: Look, updates: &Up
         // Narrow (a small window, or big text): the list gives way first, then the
         // thread lies over the conversation instead of beside it.
         let list_width = ws.list_width.clamp(metrics::LIST_NARROWEST, (body.width() * 0.5).max(metrics::LIST_NARROWEST));
-        let list = Rect::from_min_size(body.min, vec2(list_width, body.height()));
+        // The rail and hidden list are for chats: another tab, a search, or a panel in
+        // the list (a new chat, what's found), shows it whole meanwhile.
+        let sidebar =
+            if ws.section == Section::Chats && ws.side == Side::List && ws.filter.trim().is_empty() { ws.sidebar } else { Sidebar::Full };
+        let list = match sidebar {
+            Sidebar::Full => Rect::from_min_size(body.min, vec2(list_width, body.height())),
+            Sidebar::Rail => Rect::from_min_size(body.min, vec2(metrics::RAIL, body.height())),
+            Sidebar::Hidden => Rect::from_min_size(body.min - vec2(gap, 0.0), vec2(0.0, body.height())),
+        };
 
         let mut main = Rect::from_min_max(pos2(list.right() + gap, body.top()), body.max);
         let thread = Rect::from_min_max(pos2(body.right() - metrics::THREAD_WIDTH.min(main.width()), body.top()), body.max);
@@ -180,7 +207,11 @@ pub fn workspace(ui: &mut egui::Ui, ws: &mut Workspace, look: Look, updates: &Up
             main.max.x = thread.left() - gap;
             thread::show(&mut panel(ui, thread), ws);
         }
-        list::show(&mut panel(ui, list), ws);
+        match sidebar {
+            Sidebar::Full => list::show(&mut panel(ui, list), ws),
+            Sidebar::Rail => rail::show(&mut panel(ui, list), ws),
+            Sidebar::Hidden => {}
+        }
         // Two or more conversations in tabs: their strip over the conversation.
         if ws.chat_tabs.len() > 1 {
             let strip = Rect::from_min_size(main.min, vec2(main.width(), tabs::HEIGHT));
@@ -192,15 +223,35 @@ pub fn workspace(ui: &mut egui::Ui, ws: &mut Workspace, look: Look, updates: &Up
             thread::show(&mut panel(ui, thread), ws);
         }
         // The gap beside the list widens or narrows it when dragged (a double click
-        // puts it back). Added last, over the panels' edges, so it gets the pointer there.
+        // puts it back); dragged far enough, it becomes the rail, or the rail the list.
+        // Added last, over the panels' edges, so it gets the pointer there.
+        if sidebar == Sidebar::Hidden {
+            if let Some(id) = ws.toasts.show(ui.ctx(), main) {
+                ws.side = super::workspace::Side::List;
+                ws.open(&id);
+            }
+            return;
+        }
+        let snap = body.left() + metrics::LIST_NARROWEST * 0.6;
         let handle = Rect::from_min_max(pos2(list.right() - 3.0, body.top()), pos2(list.right() + gap + 3.0, body.bottom()));
         let drag = ui.interact(handle, ui.scope_id().with("list-width"), egui::Sense::click_and_drag());
         let drag = drag.on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
-        if drag.dragged() {
-            ws.list_width = (list_width + drag.drag_delta().x).clamp(metrics::LIST_NARROWEST, metrics::LIST_WIDEST);
+        let pointer = drag.interact_pointer_pos().map(|at| at.x);
+        if drag.dragged() && sidebar == Sidebar::Full {
+            if pointer.is_some_and(|x| x < snap) && ws.section == Section::Chats && ws.side == Side::List {
+                ws.set_sidebar(Sidebar::Rail);
+            } else {
+                ws.list_width = (list_width + drag.drag_delta().x).clamp(metrics::LIST_NARROWEST, metrics::LIST_WIDEST);
+            }
+        } else if drag.dragged() && pointer.is_some_and(|x| x > snap) {
+            ws.sidebar = Sidebar::Full;
         }
         if drag.double_clicked() {
-            ws.list_width = metrics::LIST_WIDTH;
+            if sidebar == Sidebar::Full {
+                ws.list_width = metrics::LIST_WIDTH;
+            } else {
+                ws.sidebar = Sidebar::Full;
+            }
         }
         if drag.hovered() || drag.dragged() {
             let x = list.right() + gap / 2.0;
@@ -237,6 +288,17 @@ pub fn workspace(ui: &mut egui::Ui, ws: &mut Workspace, look: Look, updates: &Up
         }
     }
     request
+}
+
+/// The list's next look: ⌘\\ goes between the list and the rail, ⌘⇧\\ (`hide`)
+/// between hidden and as it was.
+pub fn next_sidebar(now: Sidebar, hide: bool) -> Sidebar {
+    match (now, hide) {
+        (Sidebar::Hidden, _) => Sidebar::Full,
+        (_, true) => Sidebar::Hidden,
+        (Sidebar::Full, false) => Sidebar::Rail,
+        (Sidebar::Rail, false) => Sidebar::Full,
+    }
 }
 
 /// The longest the start-up screen waits, whatever is still missing.
@@ -316,5 +378,21 @@ pub fn drag_area(ui: &egui::Ui, rect: egui::Rect, id: &str) {
     if response.double_clicked() {
         let maximized = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
         ui.ctx().send_viewport_cmd(ViewportCommand::Maximized(!maximized));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_list_goes_to_the_rail_and_hides() {
+        assert_eq!(next_sidebar(Sidebar::Full, false), Sidebar::Rail);
+        assert_eq!(next_sidebar(Sidebar::Rail, false), Sidebar::Full);
+        assert_eq!(next_sidebar(Sidebar::Full, true), Sidebar::Hidden);
+        assert_eq!(next_sidebar(Sidebar::Rail, true), Sidebar::Hidden);
+        // Out of hidden, either key brings the list back.
+        assert_eq!(next_sidebar(Sidebar::Hidden, false), Sidebar::Full);
+        assert_eq!(next_sidebar(Sidebar::Hidden, true), Sidebar::Full);
     }
 }

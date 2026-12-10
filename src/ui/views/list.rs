@@ -795,6 +795,11 @@ fn empty(ui: &mut Ui, text: &str) {
 /// A conversation's picture or mark in `rect`; for a one-to-one chat, with the
 /// person's presence cut out of `behind` (the colour around it).
 pub fn lead(ui: &mut Ui, ws: &mut Workspace, c: &Conversation, rect: Rect, behind: Color32) {
+    lead_with(ui, ws, c, rect, behind, true);
+}
+
+/// [`lead`], the presence told under the pointer or (`told` false) left to the caller.
+pub fn lead_with(ui: &mut Ui, ws: &mut Workspace, c: &Conversation, rect: Rect, behind: Color32, told: bool) {
     let p = colors();
     let tile = |ui: &mut Ui, icon: Icon| {
         ui.painter().rect_filled(rect, CornerRadius::same(11), p.surface);
@@ -811,7 +816,9 @@ pub fn lead(ui: &mut Ui, ws: &mut Workspace, c: &Conversation, rect: Rect, behin
             if let Some(presence) = ws.presence_of(c) {
                 let radius = (rect.width() * 0.14).max(4.0);
                 widgets::presence_dot(ui.painter(), rect.right_bottom() - vec2(radius - 1.0, radius - 1.0), radius, presence, behind);
-                ui.interact(rect, ui.scope_id().with(("presence", &c.id)), Sense::hover()).on_hover_text(presence.label());
+                if told {
+                    ui.interact(rect, ui.scope_id().with(("presence", &c.id)), Sense::hover()).on_hover_text(presence.label());
+                }
             }
         }
     }

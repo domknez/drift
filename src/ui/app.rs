@@ -390,6 +390,7 @@ impl eframe::App for App {
                     if let Some(width) = self.prefs.list_width {
                         workspace.list_width = f32::from(width);
                     }
+                    workspace.sidebar = self.prefs.sidebar;
                     // The tabs as they were left, the open one among them.
                     if !self.prefs.tabs.is_empty() {
                         let mut tabs = self.prefs.tabs.clone();
@@ -430,6 +431,7 @@ impl eframe::App for App {
                 let following_before = workspace.following.clone();
                 let width_before = workspace.list_width;
                 let tabs_before = workspace.chat_tabs.clone();
+                let sidebar_before = workspace.sidebar;
                 let recent_before = workspace.recent_emoji.clone();
                 let hidden_before = workspace.hidden.clone();
                 request = views::workspace(ui, workspace, self.prefs.look(), &self.updates);
@@ -455,6 +457,10 @@ impl eframe::App for App {
                 if workspace.open != before {
                     let open = workspace.open.clone();
                     self.prefs.update(|p| p.conversation = open);
+                }
+                if workspace.sidebar != sidebar_before {
+                    let sidebar = workspace.sidebar;
+                    self.prefs.update(|p| p.sidebar = sidebar);
                 }
                 if workspace.chat_tabs != tabs_before {
                     let tabs = if workspace.chat_tabs.len() > 1 { workspace.chat_tabs.clone() } else { Vec::new() };
