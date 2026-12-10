@@ -1,10 +1,11 @@
 //! The services' JSON as `model` types. Fields are read leniently: the web client's
 //! API isn't documented, and what's missing gets a default rather than an error.
 
+use super::http;
 use crate::model::event::{Event, What};
 use crate::model::{
-    Author, Availability, Card, Channel, Conversation, CustomEmoji, File, Follow, Kind, Meeting, Message, Picture, Presence, Preview,
-    Profile, Reaction, SearchHit, Source, Status, Team, text, time,
+    Author, Availability, Card, Channel, Conversation, CustomEmoji, File, Follow, Kind, Meeting, Message, Person, Picture, Presence,
+    Preview, Profile, Reaction, SearchHit, Source, Status, Team, text, time,
 };
 use serde_json::Value;
 use std::collections::HashMap;
@@ -630,7 +631,7 @@ pub fn profile(v: &Value, person: &str) -> Profile {
         name: s(&["displayName", "givenName"]),
         title: s(&["jobTitle"]),
         department: s(&["department"]),
-        company: s(&["companyName"]),
+        company: s(&["companyName", "tenantName"]),
         email: Some(s(&["email", "userPrincipalName"])).filter(|a| a.contains('@')).unwrap_or_default(),
         ..Default::default()
     }
@@ -700,10 +701,54 @@ pub fn address(v: &Value, person: &str) -> Option<String> {
     str_of(found, &["userPrincipalName", "email"]).filter(|a| a.contains('@')).map(str::to_string)
 }
 
+/// The people a lookup by address found (in the organisation, or outside it when
+/// `outside`), those with an id only.
+pub fn found(v: &Value, outside: bool) -> Vec<Person> {
+    let list = v["value"].as_array().or(v.as_array());
+    list.into_iter()
+        .flatten()
+        .filter_map(|p| {
+            let id = str_of(p, &["mri"])?.to_string();
+            let address = str_of(p, &["email", "userPrincipalName", "sipAddress"]).unwrap_or_default().to_string();
+            let name = str_of(p, &["displayName", "givenName"]).map_or_else(|| address.clone(), str::to_string);
+            let outside = outside.then(|| str_of(p, &["tenantName"]).unwrap_or("Another organisation").to_string());
+            Some(Person { id, name, address, outside })
+        })
+        .collect()
+}
+
+/// The thread a new chat is, from where the chat service says it made it.
+pub fn made_thread(location: Option<&str>, answer: &Value) -> Option<String> {
+    let from_location = location.and_then(|l| l.split("/threads/").nth(1)).map(|t| http::decode(t.split(['?', '/']).next().unwrap_or(t)));
+    from_location.or_else(|| str_of(answer, &["id", "threadId"]).map(str::to_string)).filter(|t| t.starts_with("19:"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn finds_people_by_address_in_and_outside_the_organisation() {
+        let inside = json!({"type": "x", "value": [{"mri": "8:orgid:a", "displayName": "Ana", "userPrincipalName": "ana@us.example"}]});
+        assert_eq!(
+            found(&inside, false),
+            [Person { id: "8:orgid:a".into(), name: "Ana".into(), address: "ana@us.example".into(), outside: None }]
+        );
+        let outside = json!([{"mri": "8:orgid:s", "displayName": "Simon", "email": "s@them.example", "tenantName": "Them", "type": "Federated"}, {"displayName": "no id"}]);
+        assert_eq!(found(&outside, true)[0].outside.as_deref(), Some("Them"));
+        assert_eq!(found(&outside, true).len(), 1);
+        assert!(found(&json!({"value": []}), false).is_empty());
+    }
+
+    #[test]
+    fn reads_where_a_new_chat_was_made() {
+        let at = "https://emea.ng.msg.teams.microsoft.com/v1/threads/19%3Aa_b%40unq.gbl.spaces";
+        assert_eq!(made_thread(Some(at), &Value::Null).as_deref(), Some("19:a_b@unq.gbl.spaces"));
+        assert_eq!(made_thread(Some("https://x/v1/threads/19:c@thread.v2?view=1"), &Value::Null).as_deref(), Some("19:c@thread.v2"));
+        assert_eq!(made_thread(None, &json!({"id": "19:d@thread.v2"})).as_deref(), Some("19:d@thread.v2"));
+        assert_eq!(made_thread(None, &Value::Null), None);
+    }
 
     #[test]
     fn events_read_as_words_by_no_one() {

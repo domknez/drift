@@ -7,8 +7,8 @@ use super::widgets::PictureAction;
 use crate::backend::{Backend, Error, Push};
 use crate::model::markdown::{self, Mention};
 use crate::model::{
-    Availability, Conversation, ConversationId, Directory, Follow, Kind, Meeting, Message, Picture, Presence, Preview, SearchHit, Status,
-    text,
+    Availability, Conversation, ConversationId, Directory, Follow, Kind, Meeting, Message, Person, Picture, Presence, Preview, SearchHit,
+    Status, text,
 };
 use eframe::egui;
 use std::collections::{HashMap, HashSet};
@@ -113,6 +113,16 @@ pub struct Workspace {
     directory_load: Load<(Directory, String, String), Error>,
     directory_at: Option<Instant>,
     pub open: Option<ConversationId>,
+    /// The conversations open in tabs, in their order (the open one among them).
+    pub chat_tabs: Vec<ConversationId>,
+    /// What a plain click last put in the open tab, and what was there before: a
+    /// double click on it then gives it a tab of its own and puts that back.
+    tab_replaced: Option<(ConversationId, ConversationId)>,
+    /// The conversations open before, the latest last, and those gone back from.
+    back: Vec<ConversationId>,
+    forward: Vec<ConversationId>,
+    /// Going back or forward (what's left isn't remembered as a step).
+    stepping: bool,
     /// The open conversation's messages, oldest first; None while they load.
     pub messages: Option<Vec<Message>>,
     /// In a chat, up to which message each other member has read.
@@ -259,6 +269,10 @@ pub struct Workspace {
     pub composer_text: [f32; 2],
     /// The picture shown over the window.
     pub viewing: Option<Viewing>,
+    /// A chat being started (the New chat panel).
+    pub new_chat: NewChat,
+    /// Chats started here the service doesn't list yet: kept in the list till it does.
+    started_here: Vec<Conversation>,
     /// The conversation last drawn (its first drawing is laid out once unseen, so it
     /// opens at its newest messages without a flash of its oldest).
     pub drawn: Option<ConversationId>,
@@ -272,6 +286,29 @@ pub struct Workspace {
     badge: Option<usize>,
     /// New messages shown in the corner while drift is in front.
     pub toasts: super::toasts::Toasts,
+}
+
+/// A chat being started: who it's to, who that address turned out to be, and the
+/// chat on its way.
+#[derive(Default)]
+pub struct NewChat {
+    /// What's typed: a name, or an address.
+    pub to: String,
+    /// The address looked up last, and who has it.
+    pub found: Option<(String, Vec<Person>)>,
+    finding: Load<(String, Vec<Person>), Error>,
+    starting: Load<(Person, String), Error>,
+    pub failed: Option<String>,
+}
+
+impl NewChat {
+    pub fn finding(&self) -> bool {
+        self.finding.is_running()
+    }
+
+    pub fn starting(&self) -> bool {
+        self.starting.is_running()
+    }
 }
 
 /// A picture shown over the window: where it is, and the message it's in.
@@ -365,6 +402,8 @@ pub enum Side {
     List,
     Found,
     People,
+    /// Starting a chat with someone.
+    NewChat,
 }
 
 /// The chip picked above the list of chats.
@@ -436,6 +475,11 @@ impl Workspace {
             directory: None,
             directory_load: Load::Idle,
             directory_at: None,
+            chat_tabs: open.iter().cloned().collect(),
+            tab_replaced: None,
+            back: Vec::new(),
+            forward: Vec::new(),
+            stepping: false,
             open,
             messages: None,
             read_by: Vec::new(),
@@ -513,6 +557,8 @@ impl Workspace {
             hidden: None,
             composer_text: [20.0; 2],
             viewing: None,
+            new_chat: NewChat::default(),
+            started_here: Vec::new(),
             drawn: None,
             list_height: None,
             pushes,
@@ -659,6 +705,156 @@ impl Workspace {
     pub fn quote(&mut self, message: Message, reply: bool) {
         self.editing = None;
         self.quoting = Some((reply, message));
+    }
+
+    /// Where `id` goes among the tabs: its own tab if it has one; otherwise a new
+    /// tab after the open one when `new`, or in the open one's place.
+    fn place_in_tab(&mut self, id: &str, new: bool) {
+        if self.chat_tabs.iter().any(|t| t == id) {
+            return;
+        }
+        let here = self.open.as_ref().and_then(|o| self.chat_tabs.iter().position(|t| t == o));
+        match here {
+            Some(i) if !new => {
+                let before = std::mem::replace(&mut self.chat_tabs[i], id.to_string());
+                self.tab_replaced = Some((id.to_string(), before));
+            }
+            Some(i) => self.chat_tabs.insert(i + 1, id.to_string()),
+            None => self.chat_tabs.push(id.to_string()),
+        }
+    }
+
+    /// Open `id` in a tab of its own (⌘-click, a double click). Just opened in the
+    /// open tab by a click, what that tab had comes back beside it.
+    pub fn open_in_tab(&mut self, id: &str) {
+        if let Some((replaced_by, before)) = self.tab_replaced.take()
+            && replaced_by == id
+            && !self.chat_tabs.contains(&before)
+            && let Some(i) = self.chat_tabs.iter().position(|t| t == id)
+        {
+            self.chat_tabs.insert(i, before);
+        }
+        self.place_in_tab(id, true);
+        self.open(id);
+    }
+
+    /// Close a tab; the one beside it opens if it was the open one. The last tab
+    /// stays.
+    pub fn close_tab(&mut self, id: &str) {
+        if self.chat_tabs.len() <= 1 {
+            return;
+        }
+        let Some(i) = self.chat_tabs.iter().position(|t| t == id) else { return };
+        self.chat_tabs.remove(i);
+        self.tab_replaced = None;
+        if self.open.as_deref() == Some(id) {
+            let next = self.chat_tabs[i.min(self.chat_tabs.len() - 1)].clone();
+            self.open(&next);
+        }
+    }
+
+    /// The tab `by` away from the open one, round the ends.
+    pub fn step_tab(&mut self, by: isize) {
+        let n = self.chat_tabs.len() as isize;
+        let Some(i) = self.open.as_ref().and_then(|o| self.chat_tabs.iter().position(|t| t == o)) else { return };
+        if n > 1 {
+            let next = self.chat_tabs[(i as isize + by).rem_euclid(n) as usize].clone();
+            self.open(&next);
+        }
+    }
+
+    /// Back to the conversation open before (`forward` false), or forward again.
+    pub fn go(&mut self, forward: bool) {
+        let Some(here) = self.open.clone() else { return };
+        let (from, to) = if forward { (&mut self.forward, &mut self.back) } else { (&mut self.back, &mut self.forward) };
+        let Some(id) = from.pop() else { return };
+        to.push(here);
+        self.stepping = true;
+        self.open(&id);
+        self.stepping = false;
+    }
+
+    /// Show the New chat panel, empty.
+    pub fn new_chat(&mut self) {
+        self.new_chat = NewChat::default();
+        self.side = Side::NewChat;
+    }
+
+    /// Look up who has the address typed in the New chat panel.
+    pub fn find_person(&mut self, ctx: &egui::Context) {
+        let address = self.new_chat.to.trim().to_string();
+        if address.is_empty() || self.new_chat.found.as_ref().is_some_and(|(a, _)| *a == address) {
+            return;
+        }
+        self.new_chat.failed = None;
+        let backend = self.backend.clone();
+        self.new_chat.finding = Load::start(ctx, move || backend.find_person(&address).map(|people| (address, people)));
+    }
+
+    /// Open the one-on-one chat with `person`, starting it if there's none yet.
+    pub fn chat_with(&mut self, ctx: &egui::Context, person: Person) {
+        if let Some(chat) = self.private_chat(&person.id) {
+            self.open(&chat);
+            return;
+        }
+        self.new_chat.failed = None;
+        let backend = self.backend.clone();
+        self.new_chat.starting = Load::start(ctx, move || backend.start_chat(&person.id).map(|chat| (person, chat)));
+    }
+
+    /// Who's typed in the New chat panel among the people the user chats with.
+    pub fn people_like(&self, typed: &str) -> Vec<Mention> {
+        let typed = typed.trim().to_lowercase();
+        let mut people = self.people();
+        for c in self.directory.iter().flat_map(|d| &d.conversations) {
+            for m in &c.members {
+                if m.id.starts_with("8:") && m.id != self.me_id && !m.name.is_empty() && !people.iter().any(|p| p.id == m.id) {
+                    people.push(m.clone());
+                }
+            }
+        }
+        people.retain(|p| typed.is_empty() || p.name.to_lowercase().contains(&typed));
+        people.sort_by_key(|p| (!p.name.to_lowercase().starts_with(&typed), p.name.to_lowercase()));
+        people.truncate(8);
+        people
+    }
+
+    /// The lookups and chats started from the New chat panel, once they're done.
+    fn new_chat_done(&mut self) {
+        if let Some(done) = self.new_chat.finding.take() {
+            match done {
+                Ok(found) => self.new_chat.found = Some(found),
+                Err(e) => self.new_chat.failed = Some(format!("Couldn't look them up. {e}")),
+            }
+        }
+        if let Some(done) = self.new_chat.starting.take() {
+            match done {
+                Ok((person, chat)) => {
+                    let c = Conversation {
+                        id: chat.clone(),
+                        kind: Kind::Chat,
+                        title: person.name.clone(),
+                        last: None,
+                        unread: false,
+                        read_up_to: None,
+                        pinned: false,
+                        muted: false,
+                        join_url: None,
+                        picture: Some(Picture::Person { id: person.id.clone(), name: person.name.clone() }),
+                        members: vec![Mention { id: person.id.clone(), name: person.name.clone() }],
+                        request: false,
+                    };
+                    self.started_here.retain(|s| s.id != chat);
+                    self.started_here.push(c);
+                    if let Some(d) = self.directory.as_mut() {
+                        keep_started(d, &self.started_here);
+                    }
+                    self.open(&chat);
+                    self.directory_at = None;
+                }
+                Err(e) => self.new_chat.failed = Some(format!("Couldn't start the chat. {e}")),
+            }
+        }
     }
 
     /// The user's one-on-one chats, by who they're with.
@@ -1553,6 +1749,7 @@ impl Workspace {
             }
         }
         self.downloads.retain(|(_, load)| load.is_running());
+        self.new_chat_done();
         if let Some((what, load)) = &mut self.picture_job
             && let Some(done) = load.take()
         {
@@ -1607,6 +1804,8 @@ impl Workspace {
                     {
                         self.messages_at = None;
                     }
+                    self.started_here.retain(|s| directory.conversation(&s.id).is_none());
+                    keep_started(&mut directory, &self.started_here);
                     self.directory = Some(directory);
                     self.queue_prefetch();
                     self.check_new();
@@ -2122,10 +2321,21 @@ impl Workspace {
 
     /// Open a conversation; its messages load right away.
     pub fn open(&mut self, id: &str) {
+        self.place_in_tab(id, false);
         if self.open.as_deref() == Some(id) {
             return;
         }
         self.keep_draft();
+        if let Some(left) = self.open.clone()
+            && !self.stepping
+        {
+            self.back.retain(|b| *b != left);
+            self.back.push(left);
+            if self.back.len() > HISTORY {
+                self.back.remove(0);
+            }
+            self.forward.clear();
+        }
         self.open = Some(id.to_string());
         self.recent.retain(|r| r != id);
         self.recent.insert(0, id.to_string());
@@ -2332,6 +2542,18 @@ fn forwarded_html(m: &Message, place: &str) -> String {
 }
 
 /// Who a one-to-one chat is with.
+/// How many conversations back the history goes.
+const HISTORY: usize = 50;
+
+/// Chats started here that the service doesn't list yet, at the top of `d`'s.
+fn keep_started(d: &mut Directory, started: &[Conversation]) {
+    for c in started.iter().rev() {
+        if d.conversation(&c.id).is_none() {
+            d.conversations.insert(0, c.clone());
+        }
+    }
+}
+
 fn person(c: &Conversation) -> Option<&str> {
     match c.members.as_slice() {
         [one] if c.kind == Kind::Chat => Some(one.id.as_str()),
@@ -2435,6 +2657,54 @@ mod tests {
         let mut ws = Workspace::new(&ctx, Arc::new(crate::demo::Demo), Some(open.to_string()));
         ws.messages = Some(crate::demo::Demo.messages(open).unwrap());
         ws
+    }
+
+    #[test]
+    fn goes_back_and_forward_through_what_was_open() {
+        let mut ws = workspace("19:a");
+        ws.open("19:b");
+        ws.open("19:c");
+        ws.go(false);
+        assert_eq!(ws.open.as_deref(), Some("19:b"));
+        ws.go(false);
+        assert_eq!(ws.open.as_deref(), Some("19:a"));
+        assert!(ws.back.is_empty());
+        ws.go(true);
+        assert_eq!(ws.open.as_deref(), Some("19:b"));
+        // Somewhere new drops what was ahead.
+        ws.open("19:d");
+        assert!(ws.forward.is_empty());
+        ws.go(false);
+        assert_eq!(ws.open.as_deref(), Some("19:b"));
+    }
+
+    #[test]
+    fn tabs_open_close_and_step() {
+        let mut ws = workspace("19:a");
+        // A click puts it in the open tab; a double click on it gives it its own and
+        // puts back what was there.
+        ws.open("19:b");
+        assert_eq!(ws.chat_tabs, ["19:b"]);
+        ws.open_in_tab("19:b");
+        assert_eq!(ws.chat_tabs, ["19:a", "19:b"]);
+        // ⌘-click: a new tab after the open one.
+        ws.open("19:a");
+        ws.open_in_tab("19:c");
+        assert_eq!(ws.chat_tabs, ["19:a", "19:c", "19:b"]);
+        assert_eq!(ws.open.as_deref(), Some("19:c"));
+        // One already in a tab is switched to.
+        ws.open("19:b");
+        assert_eq!(ws.chat_tabs.len(), 3);
+        ws.step_tab(1);
+        assert_eq!(ws.open.as_deref(), Some("19:a"));
+        ws.step_tab(-1);
+        assert_eq!(ws.open.as_deref(), Some("19:b"));
+        // Closing the open one opens the one beside it; the last stays.
+        ws.close_tab("19:b");
+        assert_eq!((ws.chat_tabs.clone(), ws.open.as_deref()), (vec!["19:a".to_string(), "19:c".into()], Some("19:c")));
+        ws.close_tab("19:a");
+        ws.close_tab("19:c");
+        assert_eq!(ws.chat_tabs, ["19:c"]);
     }
 
     fn outbox(conversation: &str, text: &str) -> Outbox {

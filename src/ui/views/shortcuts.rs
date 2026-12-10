@@ -47,6 +47,13 @@ fn list(ctx: &Context, enter_sends: bool) -> Vec<(String, &'static str)> {
     let alt_shift = Modifiers::ALT | Modifiers::SHIFT;
     vec![
         (key(cmd, Key::K), "Search"),
+        (key(cmd, Key::N), "New chat"),
+        (key(cmd, Key::W), "Close the tab"),
+        (key(Modifiers::CTRL, Key::Tab), "Next tab"),
+        (
+            format!("{}  {}", key(Modifiers::ALT, Key::OpenBracket), key(Modifiers::ALT, Key::CloseBracket)),
+            "Back, forward (or the mouse's buttons)",
+        ),
         (key(cmd, Key::T), "Go to a conversation"),
         (format!("{} – {}", key(cmd, Key::Num1), key(cmd, Key::Num4)), "Activity, Chats, Teams, Calendar"),
         (format!("{}  {}", key(Modifiers::ALT, Key::ArrowUp), key(Modifiers::ALT, Key::ArrowDown)), "Previous or next conversation"),

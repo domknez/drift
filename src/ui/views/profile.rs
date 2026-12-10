@@ -56,6 +56,8 @@ pub fn open(ctx: &egui::Context, ws: &mut Workspace, id: &str, name: &str, at: e
 
 enum Do {
     Open(String),
+    /// Start a chat with them in drift.
+    Start,
     Link(String),
     Copy(String),
 }
@@ -197,12 +199,8 @@ pub fn show(ctx: &egui::Context, ws: &mut Workspace) {
                             if main { b.fill(p.accent_fill) } else { b }
                         };
                         let address = Some(known.email.clone()).filter(|a| a.contains('@'));
-                        if (chat.is_some() || address.is_some()) && ui.add(button("Message", true)).clicked() {
-                            action = match (&chat, &address) {
-                                (Some(chat), _) => Some(Do::Open(chat.clone())),
-                                (None, Some(address)) => Some(Do::Link(teams_link("chat", address))),
-                                _ => None,
-                            };
+                        if ui.add(button("Message", true)).clicked() {
+                            action = Some(chat.clone().map_or(Do::Start, Do::Open));
                         }
                         if let Some(address) = &address
                             && ui.add(button("Call", false)).on_hover_text("Teams on the web").clicked()
@@ -227,6 +225,14 @@ pub fn show(ctx: &egui::Context, ws: &mut Workspace) {
         Some(Do::Link(url)) => {
             ctx.open_url(egui::OpenUrl::new_tab(url));
             close = true;
+        }
+        Some(Do::Start) => {
+            let person = crate::model::Person { id: id.clone(), name, ..Default::default() };
+            ws.card = None;
+            ws.new_chat();
+            ws.new_chat.to = person.name.clone();
+            ws.chat_with(ctx, person);
+            return;
         }
         Some(Do::Open(chat)) => {
             ws.card = None;

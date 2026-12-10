@@ -2,7 +2,7 @@
 //! the UI only sees this trait and the `model` types.
 
 use crate::model::markdown::Outgoing;
-use crate::model::{Availability, ConversationId, CustomEmoji, Directory, Meeting, Message, Picture, Presence, SearchHit, Status};
+use crate::model::{Availability, ConversationId, CustomEmoji, Directory, Meeting, Message, Person, Picture, Presence, SearchHit, Status};
 use std::fmt;
 use std::sync::Arc;
 
@@ -147,6 +147,19 @@ pub trait Backend: Send + Sync {
 
     /// Pin a conversation to the top of the list, or unpin it.
     fn pin(&self, conversation: &str, pinned: bool) -> Result<()>;
+
+    /// Who has this address, in the organisation or outside it. A service that can't
+    /// look people up finds no one.
+    fn find_person(&self, address: &str) -> Result<Vec<Person>> {
+        let _ = address;
+        Ok(Vec::new())
+    }
+
+    /// The one-on-one chat with `person`, made if there isn't one yet: its id.
+    fn start_chat(&self, person: &str) -> Result<ConversationId> {
+        let _ = person;
+        Err(Error::Service("chats can't be started here".into()))
+    }
 
     /// The user's status.
     fn status(&self) -> Result<Status>;

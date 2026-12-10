@@ -12,6 +12,7 @@ mod shortcuts;
 pub mod sign_in;
 mod splash;
 pub mod switcher;
+mod tabs;
 pub mod thread;
 pub mod topbar;
 
@@ -83,6 +84,62 @@ pub fn workspace(ui: &mut egui::Ui, ws: &mut Workspace, look: Look, updates: &Up
     {
         ws.set_read(ui.ctx(), &id, false);
     }
+    // ⌘W closes the open tab; ⌃Tab and ⌃⇧Tab go to the next and the one before.
+    if ws.chat_tabs.len() > 1 {
+        let ctrl = |shift: bool| {
+            let modifiers = if shift { egui::Modifiers::CTRL | egui::Modifiers::SHIFT } else { egui::Modifiers::CTRL };
+            egui::KeyboardShortcut::new(modifiers, egui::Key::Tab)
+        };
+        if ui.input_mut(|i| i.consume_shortcut(&egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::W)))
+            && let Some(id) = ws.open.clone()
+        {
+            ws.close_tab(&id);
+        }
+        if ui.input_mut(|i| i.consume_shortcut(&ctrl(true))) {
+            ws.step_tab(-1);
+        } else if ui.input_mut(|i| i.consume_shortcut(&ctrl(false))) {
+            ws.step_tab(1);
+        }
+    }
+    // ⌥[ and ⌥]: back and forward through the conversations opened, by where the
+    // keys are (⌥š and ⌥đ on a Croatian keyboard); the mouse's back and forward too.
+    let step = ui.input_mut(|i| {
+        let mut to = None;
+        i.events.retain(|e| match e {
+            egui::Event::Key { key, physical_key, pressed, modifiers, .. }
+                if modifiers.alt && !modifiers.command && !modifiers.ctrl && !modifiers.shift =>
+            {
+                match physical_key.unwrap_or(*key) {
+                    egui::Key::OpenBracket => {
+                        to = to.or(pressed.then_some(false));
+                        false
+                    }
+                    egui::Key::CloseBracket => {
+                        to = to.or(pressed.then_some(true));
+                        false
+                    }
+                    _ => true,
+                }
+            }
+            _ => true,
+        });
+        // The character ⌥ makes of the key doesn't go into the composer.
+        if to.is_some() {
+            i.events.retain(|e| !matches!(e, egui::Event::Text(_)));
+        }
+        to.or_else(|| {
+            if i.pointer.button_pressed(egui::PointerButton::Extra1) {
+                Some(false)
+            } else if i.pointer.button_pressed(egui::PointerButton::Extra2) {
+                Some(true)
+            } else {
+                None
+            }
+        })
+    });
+    if let Some(forward) = step {
+        ws.go(forward);
+    }
     // ⌘/: the keyboard shortcuts.
     if ui.input_mut(|i| i.consume_shortcut(&shortcuts::opener())) {
         ws.shortcuts = !ws.shortcuts;
@@ -124,6 +181,12 @@ pub fn workspace(ui: &mut egui::Ui, ws: &mut Workspace, look: Look, updates: &Up
             thread::show(&mut panel(ui, thread), ws);
         }
         list::show(&mut panel(ui, list), ws);
+        // Two or more conversations in tabs: their strip over the conversation.
+        if ws.chat_tabs.len() > 1 {
+            let strip = Rect::from_min_size(main.min, vec2(main.width(), tabs::HEIGHT));
+            tabs::show(ui, ws, strip);
+            main.min.y = strip.bottom();
+        }
         conversation::show(&mut panel(ui, main), ws);
         if ws.thread.is_some() && !beside {
             thread::show(&mut panel(ui, thread), ws);

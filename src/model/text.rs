@@ -288,17 +288,18 @@ impl Builder {
         }
         // Emoji Teams has pictures of become emoji runs (shown as the picture).
         let mut plain = String::new();
-        let mut chars = text.chars().peekable();
-        while let Some(c) = chars.next() {
-            match super::emoji::key_of(c) {
-                Some(key) => {
-                    if chars.peek() == Some(&'\u{fe0f}') {
-                        chars.next();
-                    }
+        let mut rest = text;
+        while let Some(c) = rest.chars().next() {
+            match super::emoji::emoji_at(rest) {
+                Some((key, len)) => {
                     self.runs.text(&std::mem::take(&mut plain), span.clone());
-                    self.runs.text(&c.to_string(), Span { emoji: Some(key.to_string()), ..span.clone() });
+                    self.runs.text(rest[..len].trim_end_matches('\u{fe0f}'), Span { emoji: Some(key.to_string()), ..span.clone() });
+                    rest = &rest[len..];
                 }
-                None => plain.push(c),
+                None => {
+                    plain.push(c);
+                    rest = &rest[c.len_utf8()..];
+                }
             }
         }
         self.runs.text(&plain, span);

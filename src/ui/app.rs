@@ -390,6 +390,16 @@ impl eframe::App for App {
                     if let Some(width) = self.prefs.list_width {
                         workspace.list_width = f32::from(width);
                     }
+                    // The tabs as they were left, the open one among them.
+                    if !self.prefs.tabs.is_empty() {
+                        let mut tabs = self.prefs.tabs.clone();
+                        if let Some(open) = &workspace.open
+                            && !tabs.contains(open)
+                        {
+                            tabs.push(open.clone());
+                        }
+                        workspace.chat_tabs = tabs;
+                    }
                     if self.keep_drafts {
                         let mut saved = crate::settings::load_drafts();
                         if let Some(open) = &workspace.open
@@ -419,6 +429,7 @@ impl eframe::App for App {
                 let muted_before = workspace.muted_here.clone();
                 let following_before = workspace.following.clone();
                 let width_before = workspace.list_width;
+                let tabs_before = workspace.chat_tabs.clone();
                 let recent_before = workspace.recent_emoji.clone();
                 let hidden_before = workspace.hidden.clone();
                 request = views::workspace(ui, workspace, self.prefs.look(), &self.updates);
@@ -444,6 +455,10 @@ impl eframe::App for App {
                 if workspace.open != before {
                     let open = workspace.open.clone();
                     self.prefs.update(|p| p.conversation = open);
+                }
+                if workspace.chat_tabs != tabs_before {
+                    let tabs = if workspace.chat_tabs.len() > 1 { workspace.chat_tabs.clone() } else { Vec::new() };
+                    self.prefs.update(|p| p.tabs = tabs);
                 }
                 if workspace.folded != folded_before {
                     let mut folded: Vec<String> = workspace.folded.iter().cloned().collect();

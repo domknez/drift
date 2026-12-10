@@ -15,7 +15,8 @@ mod trouter;
 use crate::backend::{Backend, Error, FilePlace, Push, Result};
 use crate::model::markdown::Outgoing;
 use crate::model::{
-    Availability, Conversation, CustomEmoji, Directory, Kind, Meeting, Message, Picture, Presence, SearchHit, Status, Upload, time,
+    Availability, Conversation, ConversationId, CustomEmoji, Directory, Kind, Meeting, Message, Person, Picture, Presence, SearchHit,
+    Status, Upload, time,
 };
 use auth::{CHAT_AGGREGATOR, GRAPH, PRESENCE, SEARCH, SPACES, Session};
 use http::{Body, Method};
@@ -46,11 +47,13 @@ pub struct Teams {
     names: Mutex<HashMap<String, String>>,
     /// The user's OneDrive (its site), once looked up.
     my_site: Mutex<Option<String>>,
+    /// People looked up outside the organisation without an answer: not asked again.
+    unfound: Mutex<std::collections::HashSet<String>>,
 }
 
 impl Teams {
     pub fn new(session: Session) -> Teams {
-        Teams { session: Mutex::new(session), names: Mutex::new(HashMap::new()), my_site: Mutex::new(None) }
+        Teams { session: Mutex::new(session), names: Mutex::new(HashMap::new()), my_site: Mutex::new(None), unfound: Mutex::default() }
     }
 
     fn session(&self) -> std::sync::MutexGuard<'_, Session> {
@@ -385,6 +388,26 @@ impl Teams {
             let batch: Vec<&str> = batch.iter().map(|s| s.as_str()).collect();
             found.extend(parse::profiles(&self.short_profiles(&batch)?));
         }
+        // People outside the organisation aren't among the short profiles.
+        let outside: Vec<&str> = ids.iter().map(|s| s.as_str()).filter(|id| !found.iter().any(|(f, _)| f == id)).collect();
+        // One at a time: the service refuses a whole list for one in it it can't
+        // answer for (a bot, someone gone), and those aren't asked again.
+        if !self.personal() {
+            for id in outside {
+                if self.unfound.lock().unwrap_or_else(|e| e.into_inner()).contains(id) {
+                    continue;
+                }
+                let named = self.federated(&[id]).map(|v| parse::profiles(&v));
+                match named {
+                    Ok(named) if !named.is_empty() => found.extend(named),
+                    Ok(_) => log_debug!("no one outside the organisation by that id"),
+                    Err(e) => log_debug!("could not look up someone outside the organisation: {e}"),
+                }
+                if !found.iter().any(|(f, _)| f == id) {
+                    self.unfound.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_string());
+                }
+            }
+        }
         self.names.lock().unwrap_or_else(|e| e.into_inner()).extend(found);
         Ok(())
     }
@@ -394,6 +417,22 @@ impl Teams {
         let mut session = self.session();
         let audience = if session.personal() { auth::PERSONAL_MIDDLE_TIER } else { SPACES };
         Ok(format!("Bearer {}", session.access(audience)?))
+    }
+
+    /// People outside the organisation (name, address, their organisation), by id.
+    fn federated(&self, ids: &[&str]) -> Result<Value> {
+        let skype = self.session().skype()?;
+        let bearer = self.middle_tier_bearer()?;
+        let url = format!("{}/beta/users/fetchFederated?edEnabled=false&includeDisabledAccounts=true", skype.middle_tier);
+        let headers = [
+            ("Authorization", bearer.as_str()),
+            ("X-Skypetoken", skype.token.as_str()),
+            ("Accept", "application/json"),
+            ("x-ms-client-type", "web"),
+            ("x-ms-client-version", CLIENT_VERSION),
+            ("x-ms-client-caller", "newChat"),
+        ];
+        http::request(Method::Post, &url, &headers, Body::Json(&ids.to_vec().into()))
     }
 
     /// People's short profiles (name, sign-in address, …), by id (at most 200).
@@ -922,6 +961,12 @@ impl Backend for Teams {
             });
         }
         let mut profile = parse::profile(&self.short_profiles(&[person])?, person);
+        if profile.name.is_empty() {
+            match self.federated(&[person]) {
+                Ok(v) => profile = parse::profile(&v, person),
+                Err(e) => log_debug!("profile: outside the organisation: {e}"),
+            }
+        }
         // How they show now, with their status message and out-of-office reply.
         let body = Value::Array(vec![serde_json::json!({ "mri": person })]);
         match self.presence_request(Method::Post, "/v1/presence/getpresence/", Body::Json(&body)) {
@@ -944,8 +989,58 @@ impl Backend for Teams {
         Ok(profile)
     }
 
+    fn find_person(&self, address: &str) -> Result<Vec<Person>> {
+        let address = address.trim().to_lowercase();
+        if self.personal() {
+            return Err(Error::Service("finding people by address isn't available for personal accounts yet".into()));
+        }
+        let skype = self.session().skype()?;
+        let bearer = self.middle_tier_bearer()?;
+        let headers = [("Authorization", bearer.as_str()), ("X-Skypetoken", skype.token.as_str()), ("Accept", "application/json")];
+        // In the organisation, by their sign-in or mail address.
+        let url = format!(
+            "{}/beta/users/fetchShortProfile?isMailAddress=true&canBeSmtpAddress=true&enableGuest=true&includeIBBarredUsers=true&skypeTeamsInfo=true&includeBots=false",
+            skype.middle_tier
+        );
+        let inside = parse::found(&http::request(Method::Post, &url, &headers, Body::Json(&vec![address.as_str()].into()))?, false);
+        if !inside.is_empty() {
+            return Ok(inside);
+        }
+        // Outside it: the service turns a request without a client type away.
+        let url = format!("{}/beta/users/{}/externalsearchv3?includeTFLUsers=true", skype.middle_tier, http::encode(&address));
+        let mut headers = headers.to_vec();
+        headers.extend([("x-ms-client-type", "web"), ("x-ms-client-version", CLIENT_VERSION), ("x-ms-client-caller", "newChat")]);
+        Ok(parse::found(&http::request(Method::Get, &url, &headers, Body::None)?, true))
+    }
+
+    fn start_chat(&self, person: &str) -> Result<ConversationId> {
+        let me = self.my_id();
+        let body = serde_json::json!({
+            "members": [{"id": me, "role": "Admin"}, {"id": person, "role": "Admin"}],
+            "properties": {"threadType": "chat", "fixedRoster": "true", "uniquerosterthread": "true", "chatFilesIndexId": "2"},
+        });
+        for attempt in 0..2 {
+            let skype = self.session().skype()?;
+            let url = format!("{}/v1/threads", skype.chat_service);
+            let headers = self.chat_headers(&skype.token);
+            let headers: Vec<(&str, &str)> = headers.iter().filter(|(k, _)| *k != "Accept").map(|(k, v)| (*k, v.as_str())).collect();
+            match http::create(&url, &headers, &body) {
+                Err(Error::SignedOut) if attempt == 0 => self.session().drop_skype(),
+                Err(e) => return Err(e),
+                Ok((answer, location)) => {
+                    return parse::made_thread(location.as_deref(), &answer)
+                        .ok_or_else(|| Error::Service("Teams didn't say which chat it made".into()));
+                }
+            }
+        }
+        Err(Error::SignedOut)
+    }
+
     fn address(&self, person: &str) -> Result<Option<String>> {
-        Ok(parse::address(&self.short_profiles(&[person])?, person))
+        match parse::address(&self.short_profiles(&[person])?, person) {
+            None if !self.personal() => Ok(parse::address(&self.federated(&[person])?, person)),
+            found => Ok(found),
+        }
     }
 
     fn report_activity(&self, active: bool) -> Result<()> {
@@ -1198,6 +1293,10 @@ fn chat_title(members: &[String], me: &str, names: &HashMap<String, String>, cha
         [a, b, rest @ ..] => format!("{a}, {b} and {} more", rest.len()),
     }
 }
+
+/// The client version the middle tier wants with a search for people outside the
+/// organisation (it turns one without away).
+const CLIENT_VERSION: &str = "27/1.0.0.2025110202";
 
 /// Where Teams keeps a chat's files in the sender's OneDrive.
 const CHAT_FILES: &str = "Microsoft Teams Chat Files";

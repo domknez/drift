@@ -521,6 +521,16 @@ impl Backend for Demo {
         Ok(hits)
     }
 
+    fn find_person(&self, address: &str) -> Result<Vec<crate::model::Person>> {
+        let name = address.split('@').next().unwrap_or(address).replace('.', " ");
+        let outside = (!address.ends_with("@drift.example")).then(|| "Another organisation".to_string());
+        Ok(vec![crate::model::Person { id: format!("8:orgid:{address}"), name, address: address.to_string(), outside }])
+    }
+
+    fn start_chat(&self, person: &str) -> Result<String> {
+        Ok(format!("19:{person}_me@unq.gbl.spaces"))
+    }
+
     fn pin_message(&self, _conversation: &str, _message: &str, _pinned: bool) -> Result<()> {
         Ok(())
     }

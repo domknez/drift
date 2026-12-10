@@ -108,6 +108,30 @@ fn request_with(agent: &ureq::Agent, method: Method, url: &str, headers: &[(&str
     }
 }
 
+/// POST JSON that makes something, and the answer with where it was made (its
+/// `Location`), which the chat service gives in place of a body.
+pub fn create(url: &str, headers: &[(&str, &str)], body: &Value) -> Result<(Value, Option<String>)> {
+    let path = url.split('?').next().unwrap_or(url);
+    log_debug!("POST {path}");
+    let mut req = AGENT.post(url);
+    for (k, v) in headers {
+        req = req.header(*k, *v);
+    }
+    let response = req.send_json(body).map_err(|e| Error::Network(e.to_string()))?;
+    let status = response.status().as_u16();
+    let location = response.headers().get("Location").and_then(|v| v.to_str().ok()).map(str::to_string);
+    let text = response.into_body().with_config().limit(MAX_BODY).read_to_string().map_err(|e| Error::Network(e.to_string()))?;
+    let json = if text.trim().is_empty() { Value::Null } else { serde_json::from_str(&text).unwrap_or(Value::Null) };
+    match status {
+        200..=299 => Ok((json, location)),
+        401 => Err(Error::SignedOut),
+        _ => {
+            log_warn!("{path}: HTTP {status}: {}", error_text(&json, &text));
+            Err(Error::Service(format!("HTTP {status}")))
+        }
+    }
+}
+
 /// GET a file (an image): its bytes.
 pub fn fetch(url: &str, headers: &[(&str, &str)]) -> Result<Vec<u8>> {
     let mut req = AGENT.get(url);

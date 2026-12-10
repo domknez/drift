@@ -50,6 +50,16 @@ pub struct Conversation {
     pub request: bool,
 }
 
+/// Someone found by their address, to start a chat with.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Person {
+    pub id: String,
+    pub name: String,
+    pub address: String,
+    /// Their organisation, when it isn't the user's.
+    pub outside: Option<String>,
+}
+
 /// A picture the service has: a person's photo, a team's, or a group chat's made
 /// of its members'.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

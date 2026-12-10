@@ -119,6 +119,38 @@ pub fn key_of(ch: char) -> Option<&'static str> {
     catalog().by_char.get(&ch).map(|&i| catalog().emoji[i].key)
 }
 
+/// The emoji `text` starts with, if Teams has a picture of it: its key and how
+/// many bytes of `text` it takes. A sequence (🤦‍♂️, 👍🏽, a flag) is one emoji, the
+/// longest that matches; variation selectors are taken along.
+pub fn emoji_at(text: &str) -> Option<(&'static str, usize)> {
+    let c = catalog();
+    let mut bare = String::new();
+    let mut found = None;
+    let mut count = 0;
+    for (at, ch) in text.char_indices() {
+        if ch == '\u{fe0f}' {
+            if let Some((key, end)) = found
+                && end == at
+            {
+                found = Some((key, at + ch.len_utf8()));
+            }
+            continue;
+        }
+        count += 1;
+        if count > c.longest {
+            break;
+        }
+        bare.push(ch);
+        let end = at + ch.len_utf8();
+        if count == 1 {
+            found = key_of(ch).map(|key| (key, end));
+        } else if let Some(&i) = c.by_sequence.get(&bare) {
+            found = Some((c.emoji[i].key, end));
+        }
+    }
+    found
+}
+
 /// The character of an emoji by its key, from Teams' catalog.
 pub fn char_of(key: &str) -> Option<&'static str> {
     by_key(key).map(|e| e.ch)
@@ -150,6 +182,11 @@ pub struct Catalog {
     /// In the catalog's order (by category); one per character.
     pub emoji: Vec<Emoji>,
     by_char: std::collections::HashMap<char, usize>,
+    /// Emoji made of several characters (joined, with a skin tone, flags), without
+    /// variation selectors.
+    by_sequence: std::collections::HashMap<String, usize>,
+    /// The most characters such a one has.
+    longest: usize,
     /// Every key the catalog has (characters listed twice, too).
     by_key: std::collections::HashMap<&'static str, usize>,
 }
@@ -164,6 +201,8 @@ fn parse_catalog(text: &'static str) -> Catalog {
         categories: Vec::new(),
         emoji: Vec::new(),
         by_char: std::collections::HashMap::new(),
+        by_sequence: std::collections::HashMap::new(),
+        longest: 1,
         by_key: std::collections::HashMap::new(),
     };
     let mut seen: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
@@ -190,9 +229,13 @@ fn parse_catalog(text: &'static str) -> Catalog {
             continue;
         }
         seen.insert(ch, catalog.emoji.len());
-        let mut chars = ch.chars().filter(|c| *c != '\u{fe0f}');
+        let bare: String = ch.chars().filter(|c| *c != '\u{fe0f}').collect();
+        let mut chars = bare.chars();
         if let (Some(single), None) = (chars.next(), chars.next()) {
             catalog.by_char.insert(single, catalog.emoji.len());
+        } else if !bare.is_empty() {
+            catalog.longest = catalog.longest.max(bare.chars().count());
+            catalog.by_sequence.insert(bare, catalog.emoji.len());
         }
         catalog.emoji.push(Emoji { key, ch, name, keywords, category: category.parse().unwrap_or(0), rank: rank.parse().unwrap_or(9999) });
     }
@@ -241,6 +284,15 @@ pub fn html(key: &str, ch: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn joined_emoji_are_one() {
+        let man = "🤦\u{200d}♂\u{fe0f}";
+        assert_eq!(emoji_at(&format!("{man} ok")), Some(("manfacepalming", man.len())));
+        assert_eq!(emoji_at("🤦 ok").map(|(_, n)| n), Some("🤦".len()));
+        assert_eq!(emoji_at("❤\u{fe0f}!"), Some(("heart", "❤\u{fe0f}".len())));
+        assert_eq!(emoji_at("ok"), None);
+    }
 
     #[test]
     fn emoticons_become_emoji() {

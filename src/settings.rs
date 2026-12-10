@@ -243,6 +243,8 @@ pub struct Prefs {
     pub list_width: Option<u16>,
     /// The conversation open last (its id).
     pub conversation: Option<String>,
+    /// The conversations open in tabs, in their order.
+    pub tabs: Vec<String>,
     /// A notification for each new message.
     pub notifications: bool,
     /// Conversations muted in drift (their ids): no notifications, not counted unread.
@@ -325,6 +327,7 @@ impl Prefs {
                 .unwrap_or_default(),
             // "-" for none folded (an empty value reads as not set).
             folded: saved.get("folded").map(|v| v.split(',').filter(|s| !s.is_empty() && *s != "-").map(str::to_string).collect()),
+            tabs: get("tabs").map(|v| v.split(',').filter(|s| !s.is_empty()).map(str::to_string).collect()).unwrap_or_default(),
             muted: get("muted").map(|v| v.split(',').filter(|s| !s.is_empty()).map(str::to_string).collect()).unwrap_or_default(),
             following: get("following").map(|v| v.split(',').filter(|s| !s.is_empty()).map(str::to_string).collect()).unwrap_or_default(),
             file: None,
@@ -363,7 +366,7 @@ impl Prefs {
         }
     }
 
-    fn values(&self) -> [(&'static str, String); 25] {
+    fn values(&self) -> [(&'static str, String); 26] {
         let flag = |on: bool| if on { "true" } else { "false" }.to_string();
         let o = &self.options;
         let hidden_tabs: Vec<&str> = [(o.activity_tab, "activity"), (o.teams_tab, "teams"), (o.calendar_tab, "calendar")]
@@ -402,6 +405,7 @@ impl Prefs {
             ("notifications", if self.notifications { "true" } else { "false" }.into()),
             ("recent_emoji", self.recent_emoji.join(",")),
             ("requests_seen", if self.requests_seen > 0 { self.requests_seen.to_string() } else { String::new() }),
+            ("tabs", self.tabs.join(",")),
             ("text_size", self.text_size.to_string()),
             ("theme", self.theme.key().into()),
         ]
@@ -428,7 +432,7 @@ fn merge(text: &str, changes: &[(&str, String)]) -> String {
 mod tests {
     use super::*;
 
-    const SAVED: &str = "accent=teal\nauto_update=false\nchannel_posts=false\ncompact=true\nconversation=19:abc@thread.v2\ndark_theme=slate\nemoticons=false\nfolded=meetings,team:19:t@thread.tacv2\nfollowing=19:prs@thread.tacv2\nhidden=19:old@thread.v2|1793000000000\nhidden_tabs=teams,calendar\nlight_theme=cool\nlist_previews=false\nlist_width=360\nmarkdown_hints=false\nmuted=19:x@thread.v2,19:y\nnotification_sound=false\nnotification_text=false\nnotifications=false\npaused_until=1793000000000\nrecent_emoji=yes,wave;0-weu-d1-abc\nrequests_seen=1793000000000\nsend_with=cmd-enter\ntext_size=110\ntheme=light\n";
+    const SAVED: &str = "accent=teal\nauto_update=false\nchannel_posts=false\ncompact=true\nconversation=19:abc@thread.v2\ndark_theme=slate\nemoticons=false\nfolded=meetings,team:19:t@thread.tacv2\nfollowing=19:prs@thread.tacv2\nhidden=19:old@thread.v2|1793000000000\nhidden_tabs=teams,calendar\nlight_theme=cool\nlist_previews=false\nlist_width=360\nmarkdown_hints=false\nmuted=19:x@thread.v2,19:y\nnotification_sound=false\nnotification_text=false\nnotifications=false\npaused_until=1793000000000\nrecent_emoji=yes,wave;0-weu-d1-abc\nrequests_seen=1793000000000\nsend_with=cmd-enter\ntabs=19:abc@thread.v2,19:x@thread.v2\ntext_size=110\ntheme=light\n";
 
     #[test]
     fn reads_a_saved_file() {

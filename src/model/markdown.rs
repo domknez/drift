@@ -214,10 +214,10 @@ fn inline(line: &str, people: &[Mention], custom: &[CustomEmoji], mentions: &mut
             continue;
         }
         // An emoji Teams has a picture of goes as its Teams emoji.
-        if let Some(key) = super::emoji::key_of(c) {
+        if let Some((key, len)) = super::emoji::emoji_at(rest) {
             flush(&mut text, &mut out);
-            out.push_str(&super::emoji::html(key, &c.to_string()));
-            rest = rest[c.len_utf8()..].strip_prefix('\u{fe0f}').unwrap_or(&rest[c.len_utf8()..]);
+            out.push_str(&super::emoji::html(key, rest[..len].trim_end_matches('\u{fe0f}')));
+            rest = &rest[len..];
             continue;
         }
         text.push(c);
@@ -528,6 +528,10 @@ mod tests {
         assert!(out.starts_with("<p>nice <img itemscope=\"\" itemtype=\"http://schema.skype.com/Emoji\" itemid=\"yes\" alt=\"👍\""));
         assert!(html("❤️ it").contains("itemid=\"heart\""));
         assert!(!html("❤️ it").contains('\u{fe0f}'));
+        // A joined emoji goes as one.
+        let out = html("oops 🤦\u{200d}♂\u{fe0f}");
+        assert!(out.contains("itemid=\"manfacepalming\""), "{out}");
+        assert_eq!(out.matches("<img").count(), 1);
     }
 
     #[test]

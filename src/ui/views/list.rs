@@ -27,11 +27,18 @@ pub fn show(ui: &mut Ui, ws: &mut Workspace) {
     match ws.side {
         Side::Found => return found_panel(ui, ws, &directory, full),
         Side::People => return people_panel(ui, ws, &directory, full),
+        Side::NewChat => return new_chat_panel(ui, ws, full),
         Side::List => {}
     }
     let mut top = full.top() + 14.0;
     if ws.section == Section::Chats {
         chips(ui, ws, pos2(full.left() + 14.0, top));
+        let at = Rect::from_min_size(pos2(full.right() - 44.0, top - 1.0), vec2(30.0, 30.0));
+        let mut c = ui.new_child(egui::UiBuilder::new().max_rect(at));
+        let keys = ui.ctx().format_shortcut(&egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::N));
+        if widgets::icon_button(&mut c, Icon::Compose, &format!("New chat ({keys})")).clicked() {
+            ws.new_chat();
+        }
         top += 30.0 + 6.0;
     }
     // Collapse or expand every section at once.
@@ -174,6 +181,142 @@ fn people_panel(ui: &mut Ui, ws: &mut Workspace, d: &Directory, full: Rect) {
         }
         ui.add_space(10.0);
     });
+}
+
+/// Starting a chat: who it's to, by name among the people the user chats with, or
+/// by address, in the organisation or outside it.
+fn new_chat_panel(ui: &mut Ui, ws: &mut Workspace, full: Rect) {
+    let p = colors();
+    let top = panel_head(ui, ws, full, "New chat", "with someone in your organisation or outside it");
+    let field = Rect::from_min_size(pos2(full.left() + 14.0, top), vec2(full.width() - 28.0, 36.0));
+    ui.painter().rect_filled(field, CornerRadius::same(12), p.surface);
+    let mut c = ui.new_child(egui::UiBuilder::new().max_rect(field.shrink2(vec2(12.0, 8.0))));
+    let edit = egui::TextEdit::singleline(&mut ws.new_chat.to)
+        .id_salt("new-chat-to")
+        .hint_text("To: a name or an email address")
+        .font(ty::item())
+        .frame(egui::Frame::NONE)
+        .desired_width(f32::INFINITY);
+    let response = c.add(edit);
+    if !response.has_focus() && ws.new_chat.to.is_empty() && !ws.new_chat.starting() {
+        response.request_focus();
+    }
+    let typed = ws.new_chat.to.trim().to_string();
+    let address = typed.contains('@') && typed.contains('.') && !typed.contains(' ');
+    let entered = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        ws.side = Side::List;
+        return;
+    }
+    let known = ws.people_like(&typed);
+    let found = ws.new_chat.found.clone().filter(|(a, _)| *a == typed).map(|(_, people)| people);
+    if entered {
+        match (&found, address) {
+            (Some(people), _) if people.len() == 1 => ws.chat_with(ui.ctx(), people[0].clone()),
+            (None, true) => ws.find_person(ui.ctx()),
+            (_, false) if known.len() == 1 => ws.chat_with(ui.ctx(), person_of(&known[0])),
+            _ => {}
+        }
+    }
+    let area = Rect::from_min_max(pos2(full.left(), field.bottom() + 10.0), pos2(full.right(), full.bottom() - 6.0));
+    let mut body = ui.new_child(egui::UiBuilder::new().max_rect(area).layout(Layout::top_down(Align::Min)));
+    egui::ScrollArea::vertical().id_salt("new-chat").auto_shrink([false, false]).show(&mut body, |ui| {
+        let mut pick = None;
+        if ws.new_chat.starting() {
+            note(ui, "Starting the chat…", true);
+        }
+        if let Some(failed) = &ws.new_chat.failed {
+            note(ui, failed, false);
+        }
+        if address {
+            match &found {
+                Some(people) if people.is_empty() => note(ui, &format!("No one found with {typed}."), false),
+                Some(people) => {
+                    for person in people {
+                        let hint = match &person.outside {
+                            Some(org) => format!("{} · outside your organisation ({org})", person.address),
+                            None => person.address.clone(),
+                        };
+                        if person_row(ui, ws, &person.id, &person.name, &hint) {
+                            pick = Some(person.clone());
+                        }
+                    }
+                }
+                None if ws.new_chat.finding() => note(ui, &format!("Looking up {typed}…"), true),
+                None => {
+                    if person_row(ui, ws, "", &typed, "Press Enter to look them up") {
+                        ws.find_person(ui.ctx());
+                    }
+                }
+            }
+        }
+        if !known.is_empty() && !address {
+            if !typed.is_empty() || ws.new_chat.failed.is_none() {
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(22.0);
+                    ui.label(RichText::new("PEOPLE YOU CHAT WITH").font(ty::meta()).color(p.faint));
+                });
+                ui.add_space(4.0);
+            }
+            for m in &known {
+                let hint = if ws.private_chat(&m.id).is_some() { "You have a chat" } else { "No chat with them yet" };
+                if person_row(ui, ws, &m.id, &m.name, hint) {
+                    pick = Some(person_of(m));
+                }
+            }
+        } else if typed.is_empty() {
+            note(ui, "Type a name, or the email address of someone in another organisation.", false);
+        } else if !address {
+            note(ui, "No one you chat with by that name. Type their email address to find anyone else.", false);
+        }
+        if let Some(person) = pick {
+            ws.chat_with(ui.ctx(), person);
+        }
+        ui.add_space(10.0);
+    });
+}
+
+fn person_of(m: &crate::model::Mention) -> crate::model::Person {
+    crate::model::Person { id: m.id.clone(), name: m.name.clone(), ..Default::default() }
+}
+
+/// A line of text in a panel, with a spinner while something's on its way.
+fn note(ui: &mut Ui, text: &str, busy: bool) {
+    let p = colors();
+    ui.horizontal(|ui| {
+        ui.add_space(22.0);
+        if busy {
+            ui.spinner();
+        }
+        ui.add(egui::Label::new(RichText::new(text).font(ty::small()).color(p.faint)).wrap());
+    });
+    ui.add_space(8.0);
+}
+
+/// A person to pick: their picture, name and a line under it. True when clicked.
+fn person_row(ui: &mut Ui, ws: &mut Workspace, id: &str, name: &str, hint: &str) -> bool {
+    let p = colors();
+    let (outer, response) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::click());
+    let rect = Rect::from_min_size(outer.min + vec2(8.0, 1.0), vec2(outer.width() - 16.0, 46.0));
+    if response.hovered() {
+        ui.painter().rect_filled(rect, CornerRadius::same(12), p.hover);
+    }
+    let pic = Rect::from_min_size(pos2(rect.left() + 10.0, rect.center().y - 16.0), vec2(32.0, 32.0));
+    let picture = (!id.is_empty()).then(|| ws.pictures.get(&Picture::Person { id: id.to_string(), name: name.to_string() })).flatten();
+    let mut c = ui.new_child(egui::UiBuilder::new().max_rect(pic));
+    widgets::avatar(&mut c, id, name, 32.0, picture);
+    let width = rect.right() - pic.right() - 20.0;
+    let text = |ui: &Ui, s: &str, font: egui::FontId, color: Color32| {
+        let mut job = egui::text::LayoutJob::simple_singleline(s.to_string(), font, color);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+        ui.painter().layout_job(job)
+    };
+    let top = text(ui, name, ty::item(), p.text);
+    let under = text(ui, hint, ty::meta(), p.faint);
+    ui.painter().galley(pos2(pic.right() + 11.0, rect.center().y - 8.0 - top.size().y / 2.0), top, p.text);
+    ui.painter().galley(pos2(pic.right() + 11.0, rect.center().y + 9.0 - under.size().y / 2.0), under, p.faint);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
 /// The filter chips above the chats.
@@ -781,7 +924,12 @@ fn row(ui: &mut Ui, ws: &mut Workspace, d: &Directory, c: &Conversation) {
     let mut t = ui.new_child(egui::UiBuilder::new().max_rect(top).layout(Layout::left_to_right(Align::Center)));
     let name_font = if c.unread && !c.muted { ty::item_unread() } else { ty::item() };
     t.add(egui::Label::new(RichText::new(name).font(name_font).color(name_color)).truncate().selectable(false));
-    if response.clicked() {
+    // A click opens it in the open tab; ⌘-click, a middle click or a double click
+    // in a tab of its own.
+    let own_tab = response.double_clicked() || response.middle_clicked() || (response.clicked() && ui.input(|i| i.modifiers.command));
+    if own_tab {
+        ws.open_in_tab(&c.id);
+    } else if response.clicked() {
         ws.open(&c.id);
     }
     response.context_menu(|ui| conversation_menu(ui, ws, c));
@@ -808,6 +956,10 @@ fn row(ui: &mut Ui, ws: &mut Workspace, d: &Directory, c: &Conversation) {
 
 /// What a right click on a conversation offers.
 pub fn conversation_menu(ui: &mut Ui, ws: &mut Workspace, c: &Conversation) {
+    if !ws.chat_tabs.contains(&c.id) && ui.button("Open in a new tab").clicked() {
+        ws.open_in_tab(&c.id);
+        ui.close();
+    }
     let read = if c.unread { "Mark as read" } else { "Mark as unread" };
     if ui.button(read).clicked() {
         ws.set_read(ui.ctx(), &c.id, c.unread);
