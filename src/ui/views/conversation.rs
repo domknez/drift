@@ -1412,14 +1412,14 @@ pub fn bubble(
         if mine {
             ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
                 ui.add_space(inset);
-                if let Some(key) = widgets::reactions(ui, pictures, &m.reactions, true, view.names) {
+                if let Some(key) = widgets::reactions(ui, pictures, &m.reactions, true, view.names, view.custom_emoji) {
                     action = Some(Action::React { message: m.id.clone(), key });
                 }
             });
         } else {
             ui.horizontal(|ui| {
                 ui.add_space(indent + inset - ui.spacing().item_spacing.x);
-                if let Some(key) = widgets::reactions(ui, pictures, &m.reactions, false, view.names) {
+                if let Some(key) = widgets::reactions(ui, pictures, &m.reactions, false, view.names, view.custom_emoji) {
                     action = Some(Action::React { message: m.id.clone(), key });
                 }
             });
