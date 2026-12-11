@@ -1061,12 +1061,13 @@ fn activity_row(ui: &mut Ui, ws: &mut Workspace, d: &Directory, m: &Message) {
     if !what.is_empty() {
         job.append(what, 5.0, egui::TextFormat::simple(ty::small(), p.dim));
     }
-    a.add(egui::Label::new(job).truncate().selectable(false));
-    // The reaction's emoji, as Teams draws it.
-    if what == "reacted"
-        && !source.detail.is_empty()
-        && let Some(texture) = ws.pictures.get(&Picture::Emoji(source.detail.clone()))
-    {
+    // The reaction's emoji, as Teams draws it, after the words (cut short to leave it room).
+    let emoji = (what == "reacted" && !source.detail.is_empty()).then(|| ws.pictures.get(&Picture::Emoji(source.detail.clone()))).flatten();
+    let room = if emoji.is_some() { a.available_width() - 19.0 } else { a.available_width() };
+    a.allocate_ui(vec2(room.max(0.0), line1.height()), |ui| {
+        ui.add(egui::Label::new(job).truncate().selectable(false));
+    });
+    if let Some(texture) = emoji {
         a.add_space(3.0);
         a.add(egui::Image::new((texture, vec2(16.0, 16.0))));
     }
