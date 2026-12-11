@@ -49,13 +49,26 @@ pub fn show(ui: &mut Ui, ws: &mut Workspace) {
         });
 }
 
-/// The chats the rail shows: those pinned (channels too), then the rest newest first,
-/// as the list shows them under All.
+/// The chats the rail shows, as the list shows them under All: those pinned, then
+/// the rest newest first (channels are under Teams).
 fn shown(ws: &Workspace, d: &Directory) -> (Vec<Conversation>, Vec<Conversation>) {
-    let listed = |c: &&Conversation| !c.request && !ws.is_hidden(c);
+    let listed = |c: &&Conversation| matches!(c.kind, Kind::Chat | Kind::Meeting) && !c.request && !ws.is_hidden(c);
     let pinned = d.conversations.iter().filter(|c| c.pinned).filter(listed).cloned().collect();
-    let recent =
-        d.conversations.iter().filter(|c| !c.pinned && matches!(c.kind, Kind::Chat | Kind::Meeting)).filter(listed).cloned().collect();
+    let mut meetings = 0;
+    let recent = d
+        .conversations
+        .iter()
+        .filter(|c| !c.pinned)
+        .filter(listed)
+        .filter(|c| {
+            if c.kind != Kind::Meeting {
+                return true;
+            }
+            meetings += 1;
+            meetings <= super::list::MEETINGS_IN_RECENT || c.unread
+        })
+        .cloned()
+        .collect();
     (pinned, recent)
 }
 

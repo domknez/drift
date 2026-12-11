@@ -10,7 +10,7 @@ use crate::ui::workspace::{Chip, Section, Side, Workspace};
 use eframe::egui::{self, Align, Align2, Color32, CornerRadius, Layout, Rect, RichText, Sense, Stroke, TextureId, Ui, pos2, vec2};
 
 /// Meeting chats listed under Recent (the newest); the Meetings tab has them all.
-const MEETINGS_IN_RECENT: usize = 5;
+pub const MEETINGS_IN_RECENT: usize = 5;
 
 pub fn show(ui: &mut Ui, ws: &mut Workspace) {
     let p = colors();
@@ -32,14 +32,14 @@ pub fn show(ui: &mut Ui, ws: &mut Workspace) {
     }
     let mut top = full.top() + 14.0;
     if ws.section == Section::Chats {
-        chips(ui, ws, pos2(full.left() + 14.0, top));
         let at = Rect::from_min_size(pos2(full.right() - 44.0, top - 1.0), vec2(30.0, 30.0));
+        let height = chips(ui, ws, pos2(full.left() + 14.0, top), at.left() - 6.0);
         let mut c = ui.new_child(egui::UiBuilder::new().max_rect(at));
         let keys = ui.ctx().format_shortcut(&egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::N));
         if widgets::icon_button(&mut c, Icon::Compose, &format!("New chat ({keys})")).clicked() {
             ws.new_chat();
         }
-        top += 30.0 + 6.0;
+        top += height.max(30.0) + 6.0;
     }
     // Collapse or expand every section at once.
     let keys: Vec<String> = match ws.section {
@@ -320,9 +320,12 @@ fn person_row(ui: &mut Ui, ws: &mut Workspace, id: &str, name: &str, hint: &str)
 }
 
 /// The filter chips above the chats.
-fn chips(ui: &mut Ui, ws: &mut Workspace, at: egui::Pos2) {
+/// The filter chips from `at`, going on to a second row where one would pass `right`.
+/// Returns how tall they are.
+fn chips(ui: &mut Ui, ws: &mut Workspace, at: egui::Pos2, right: f32) -> f32 {
     let p = colors();
     let mut x = at.x;
+    let mut y = at.y;
     // A dot on a chip with something unread in it (not muted, not hidden).
     let unread = |kind: Option<Kind>| {
         ws.directory.as_ref().is_some_and(|d| {
@@ -341,7 +344,12 @@ fn chips(ui: &mut Ui, ws: &mut Workspace, at: egui::Pos2) {
         [(Chip::All, "All"), (Chip::Unread, "Unread"), (Chip::People, "People"), (Chip::Meetings, "Meetings")].into_iter().enumerate()
     {
         let galley = ui.painter().layout_no_wrap(label.to_string(), ty::small_strong(), p.text);
-        let rect = Rect::from_min_size(pos2(x, at.y), vec2(galley.size().x + 22.0, 28.0));
+        let width = galley.size().x + 22.0;
+        if x > at.x && x + width > right {
+            x = at.x;
+            y += 28.0 + 6.0;
+        }
+        let rect = Rect::from_min_size(pos2(x, y), vec2(width, 28.0));
         let response =
             ui.interact(rect, ui.scope_id().with(("chip", label)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
         widgets::control(ui, &response, egui::Role::RadioButton, label);
@@ -364,6 +372,7 @@ fn chips(ui: &mut Ui, ws: &mut Workspace, at: egui::Pos2) {
         }
         x = rect.right() + 6.0;
     }
+    y + 28.0 - at.y
 }
 
 fn matches(ws: &Workspace, title: &str) -> bool {
