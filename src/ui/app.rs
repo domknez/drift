@@ -384,6 +384,9 @@ impl eframe::App for App {
                 if workspace.following.is_none() {
                     workspace.following = Some(self.prefs.following.iter().cloned().collect());
                 }
+                if workspace.accepted.is_none() {
+                    workspace.accepted = Some(self.prefs.accepted.iter().cloned().collect());
+                }
                 if !workspace.drafts_loaded {
                     workspace.drafts_loaded = true;
                     // The list's width as it was left (read with the drafts, once).
@@ -429,6 +432,7 @@ impl eframe::App for App {
                 let requests_seen_before = workspace.requests_seen;
                 let muted_before = workspace.muted_here.clone();
                 let following_before = workspace.following.clone();
+                let accepted_before = workspace.accepted.clone();
                 let width_before = workspace.list_width;
                 let tabs_before = workspace.chat_tabs.clone();
                 let sidebar_before = workspace.sidebar;
@@ -510,6 +514,11 @@ impl eframe::App for App {
                     self.list_width_changed = false;
                     let width = workspace.list_width.round() as u16;
                     self.prefs.update(|p| p.list_width = (f32::from(width) != super::metrics::LIST_WIDTH).then_some(width));
+                }
+                if workspace.accepted != accepted_before {
+                    let mut accepted: Vec<String> = workspace.accepted.iter().flatten().cloned().collect();
+                    accepted.sort();
+                    self.prefs.update(|p| p.accepted = accepted);
                 }
                 if workspace.following != following_before {
                     let mut following: Vec<String> = workspace.following.iter().flatten().cloned().collect();

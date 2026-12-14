@@ -3,7 +3,7 @@
 //! a post links to its thread. Right-clicking a message reacts, replies or copies.
 
 use crate::model::event::{Event, What};
-use crate::model::{Directory, Kind, Message, Picture, markdown, text, time};
+use crate::model::{Conversation, Directory, Kind, Message, Picture, markdown, text, time};
 use crate::ui::pictures::Pictures;
 use crate::ui::style::icons::{self, Icon};
 use crate::ui::style::{colors, metrics, typography as ty};
@@ -163,6 +163,13 @@ pub fn show(ui: &mut Ui, ws: &mut Workspace) {
     if !ws.pinned.is_empty() {
         let strip = Rect::from_min_size(pos2(full.left(), top), vec2(full.width(), PIN_STRIP));
         pin_strip(ui, ws, strip);
+        top = strip.bottom();
+    }
+
+    // Someone outside the organisation writing first: Teams holds it until accepted.
+    if let Some(c) = conversation.as_ref().filter(|c| c.request) {
+        let strip = Rect::from_min_size(pos2(full.left(), top), vec2(full.width(), REQUEST_STRIP));
+        request_strip(ui, ws, c, strip);
         top = strip.bottom();
     }
 
@@ -449,6 +456,34 @@ fn head(ui: &mut Ui, ws: &mut Workspace, rect: Rect, directory: &Directory, id: 
 
 /// The pinned strip's height.
 const PIN_STRIP: f32 = 46.0;
+const REQUEST_STRIP: f32 = 54.0;
+
+/// A message request's strip: who wants to chat, and Teams to accept or block them
+/// (drift can't yet).
+fn request_strip(ui: &mut Ui, ws: &mut Workspace, c: &Conversation, rect: Rect) {
+    let p = colors();
+    let inner = rect.shrink2(vec2(metrics::PAGE_PAD, 8.0));
+    ui.painter().rect_filled(inner, CornerRadius::same(10), p.surface);
+    let button = Rect::from_min_size(pos2(inner.right() - 130.0, inner.center().y - 15.0), vec2(120.0, 30.0));
+    let b = ui.interact(button, ui.scope_id().with("request-open"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    widgets::control(ui, &b, egui::Role::Button, "Open in Teams");
+    ui.painter().rect_filled(button, CornerRadius::same(8), if b.hovered() { p.accent } else { p.accent_fill });
+    ui.painter().text(button.center(), egui::Align2::CENTER_CENTER, "Open in Teams", ty::small_strong(), p.on_accent);
+    if b.clicked() {
+        ui.ctx().open_url(egui::OpenUrl::new_tab(format!("{}?web=1", super::list::link(ws, c))));
+    }
+    let text = Rect::from_min_max(pos2(inner.left() + 14.0, inner.top()), pos2(button.left() - 12.0, inner.bottom()));
+    let mut t = ui.new_child(egui::UiBuilder::new().max_rect(text).layout(Layout::top_down(Align::Min)));
+    t.spacing_mut().item_spacing.y = 0.0;
+    t.add_space(4.0);
+    let who = format!("{} wants to chat with you", c.title);
+    t.add(egui::Label::new(RichText::new(who).font(ty::small_strong()).color(p.text)).truncate().selectable(false));
+    t.add(
+        egui::Label::new(RichText::new("From outside your organisation. Accept or block them in Teams.").font(ty::meta()).color(p.dim))
+            .truncate()
+            .selectable(false),
+    );
+}
 /// How much of a pinned message its hover shows, in characters.
 const PIN_HOVER: usize = 400;
 

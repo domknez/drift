@@ -409,6 +409,19 @@ fn chats(ui: &mut Ui, ws: &mut Workspace, d: &Directory) {
         })
         .cloned()
         .collect();
+    // Message requests (someone outside the organisation writing first), on top and
+    // open, as Teams holds them until accepted; the header stands out for one newer
+    // than those seen.
+    let requests: Vec<Conversation> =
+        d.conversations.iter().filter(|c| c.request && c.kind != Kind::Channel && fits(c) && matches(ws, &c.title)).cloned().collect();
+    let newest = requests.iter().filter_map(|c| c.last.as_ref().map(|l| l.at)).max().unwrap_or(0);
+    let marked = newest > ws.requests_seen;
+    if !requests.is_empty() && section_with(ui, ws, "message-requests", &format!("MESSAGE REQUESTS ({})", requests.len()), true, marked) {
+        ws.requests_seen = ws.requests_seen.max(newest);
+        for c in &requests {
+            row(ui, ws, d, c);
+        }
+    }
     if !pinned.is_empty() && section(ui, ws, "pinned", "PINNED") {
         for c in &pinned {
             row(ui, ws, d, c);
@@ -431,18 +444,6 @@ fn chats(ui: &mut Ui, ws: &mut Workspace, d: &Directory) {
         .collect();
     if !hidden.is_empty() && section(ui, ws, "hidden", &format!("HIDDEN ({})", hidden.len())) {
         for c in &hidden {
-            row(ui, ws, d, c);
-        }
-    }
-    // Message requests from people the user doesn't know, folded away until opened;
-    // the header stands out for one newer than those seen, until it's opened.
-    let requests: Vec<Conversation> =
-        d.conversations.iter().filter(|c| c.request && c.kind != Kind::Channel && fits(c) && matches(ws, &c.title)).cloned().collect();
-    let newest = requests.iter().filter_map(|c| c.last.as_ref().map(|l| l.at)).max().unwrap_or(0);
-    let marked = newest > ws.requests_seen;
-    if !requests.is_empty() && section_with(ui, ws, "requests", &format!("MESSAGE REQUESTS ({})", requests.len()), false, marked) {
-        ws.requests_seen = ws.requests_seen.max(newest);
-        for c in &requests {
             row(ui, ws, d, c);
         }
     }
@@ -1020,7 +1021,7 @@ pub fn conversation_menu(ui: &mut Ui, ws: &mut Workspace, c: &Conversation) {
 }
 
 /// A Teams link to a conversation.
-fn link(ws: &Workspace, c: &Conversation) -> String {
+pub fn link(ws: &Workspace, c: &Conversation) -> String {
     let id = crate::teams::encode(&c.id);
     match ws.directory.as_ref().and_then(|d| d.channel(&c.id)) {
         Some((_, channel)) => format!("https://teams.microsoft.com/l/channel/{id}/{}", crate::teams::encode(&channel.name)),

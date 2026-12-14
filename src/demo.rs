@@ -195,6 +195,13 @@ impl Backend for Demo {
                 });
             }
         }
+        // DRIFT_DEMO_REQUEST: Jonas writing first, from outside, as a message request.
+        if std::env::var_os("DRIFT_DEMO_REQUEST").is_some()
+            && let Some(jonas) = conversations.iter_mut().find(|c| c.id == "19:jonas")
+        {
+            jonas.request = true;
+            jonas.unread = true;
+        }
         // Read up to yesterday's messages: today's are new.
         if let Some(maya) = conversations.iter_mut().find(|c| c.id == "19:maya") {
             maya.read_up_to = Some(3002);

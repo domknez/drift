@@ -1226,6 +1226,10 @@ pub fn in_app(link: &str) -> Option<InApp> {
     if url.scheme() != "https" || !matches!(url.host_str()?, "teams.microsoft.com" | "teams.cloud.microsoft") {
         return None;
     }
+    // `web=1`: one to open in Teams itself (to do what drift can't).
+    if url.query_pairs().any(|(k, _)| k == "web") {
+        return None;
+    }
     let mut parts = url.path_segments()?;
     if parts.next()? != "l" {
         return None;
@@ -1427,6 +1431,8 @@ mod tests {
             Some("19:abc@unq.gbl.spaces".into())
         );
         assert_eq!(in_app("https://teams.microsoft.com/l/chat/0/0?users=a@b.example"), None);
+        // One to do in Teams itself.
+        assert_eq!(in_app("https://teams.microsoft.com/l/chat/19%3Aabc%40unq.gbl.spaces/0?web=1"), None);
         assert_eq!(in_app("https://teams.microsoft.com/l/meetup-join/19%3ameeting_x%40thread.v2/0"), None);
         assert_eq!(in_app("https://evil.example/l/message/19:abc@thread.v2/1"), None);
         assert_eq!(in_app(&web_join("https://teams.microsoft.com/l/message/19:abc@thread.v2/1")), None);

@@ -265,6 +265,9 @@ pub struct Workspace {
     pub muted_here: Option<HashSet<String>>,
     /// Channels followed in drift: every new post notifies (None until the saved ones are in).
     pub following: Option<HashSet<String>>,
+    /// Message requests the user has written in, so accepted (Teams leaves them
+    /// marked; None until the saved ones are in).
+    pub accepted: Option<HashSet<String>>,
     /// Emoji picked lately (keys, the latest first; None until the saved ones are in).
     pub recent_emoji: Option<Vec<String>>,
     /// The height of the text in the composer and in the thread's (as last drawn).
@@ -557,6 +560,7 @@ impl Workspace {
             recent: Vec::new(),
             muted_here: None,
             following: None,
+            accepted: None,
             hidden: None,
             composer_text: [20.0; 2],
             viewing: None,
@@ -1624,6 +1628,35 @@ impl Workspace {
         }
     }
 
+    /// Message requests that aren't: Teams keeps a chat marked as one after it's
+    /// accepted (and a meeting's chat from another organisation too). One the user
+    /// has written in is accepted.
+    fn settle_requests(&mut self, d: &mut Directory) {
+        for c in d.conversations.iter_mut().filter(|c| c.request) {
+            let mine = c.last.as_ref().is_some_and(|l| !self.me_id.is_empty() && l.author_id == self.me_id);
+            // Remembered once the saved ones are in (not to stand in for them).
+            if let Some(accepted) = self.accepted.as_mut()
+                && mine
+            {
+                accepted.insert(c.id.clone());
+            }
+            if c.kind != Kind::Chat || mine || self.accepted.as_ref().is_some_and(|a| a.contains(&c.id)) {
+                c.request = false;
+            }
+        }
+    }
+
+    /// A message request answered: a chat like any other from now on.
+    fn accept(&mut self, id: &str) {
+        let Some(c) = self.directory.as_mut().and_then(|d| d.conversations.iter_mut().find(|c| c.id == id && c.request)) else {
+            return;
+        };
+        c.request = false;
+        if let Some(accepted) = self.accepted.as_mut() {
+            accepted.insert(id.to_string());
+        }
+    }
+
     pub fn is_following(&self, id: &str) -> bool {
         self.following.as_ref().is_some_and(|f| f.contains(id))
     }
@@ -1819,6 +1852,7 @@ impl Workspace {
                     }
                     self.started_here.retain(|s| directory.conversation(&s.id).is_none());
                     keep_started(&mut directory, &self.started_here);
+                    self.settle_requests(&mut directory);
                     self.directory = Some(directory);
                     self.queue_prefetch();
                     self.check_new();
@@ -1958,6 +1992,9 @@ impl Workspace {
                     self.cache_messages(&id, &messages);
                     self.with_sent_here(&id, &mut messages);
                     self.with_older(&mut messages);
+                    if messages.iter().any(|m| m.author.id == self.me_id) {
+                        self.accept(&id);
+                    }
                     self.messages = Some(messages);
                     self.mark_read(ctx);
                     self.reach_focus(ctx);
@@ -2670,6 +2707,40 @@ mod tests {
         let mut ws = Workspace::new(&ctx, Arc::new(crate::demo::Demo), Some(open.to_string()));
         ws.messages = Some(crate::demo::Demo.messages(open).unwrap());
         ws
+    }
+
+    #[test]
+    fn requests_written_in_are_accepted() {
+        let mut ws = workspace("19:a");
+        ws.me_id = "8:orgid:me".into();
+        ws.accepted = Some(HashSet::from(["19:kept".to_string()]));
+        let request = |id: &str, kind: Kind, from: &str| Conversation {
+            id: id.into(),
+            kind,
+            title: String::new(),
+            last: Some(Preview { author: String::new(), author_id: from.into(), text: String::new(), at: 0, reply: false, event: None }),
+            unread: true,
+            read_up_to: None,
+            pinned: false,
+            muted: false,
+            join_url: None,
+            picture: None,
+            members: Vec::new(),
+            request: true,
+        };
+        let mut d = Directory {
+            conversations: vec![
+                request("19:new", Kind::Chat, "8:orgid:them"),
+                request("19:answered", Kind::Chat, "8:orgid:me"),
+                request("19:kept", Kind::Chat, "8:orgid:them"),
+                request("19:meeting", Kind::Meeting, "8:orgid:them"),
+            ],
+            ..Default::default()
+        };
+        ws.settle_requests(&mut d);
+        let still: Vec<&str> = d.conversations.iter().filter(|c| c.request).map(|c| c.id.as_str()).collect();
+        assert_eq!(still, ["19:new"]);
+        assert!(ws.accepted.as_ref().unwrap().contains("19:answered"));
     }
 
     #[test]
