@@ -891,6 +891,7 @@ pub fn reactions(
     reactions: &[Reaction],
     right: bool,
     names: &std::collections::HashMap<String, String>,
+    custom_emoji: &[crate::model::CustomEmoji],
 ) -> Option<String> {
     if reactions.is_empty() {
         return None;
@@ -926,13 +927,21 @@ pub fn reactions(
             }
             ui.painter().galley(egui::pos2(emoji.right() + 4.0, rect.center().y - count.size().y / 2.0), count, text);
             let who = reacted(r, names);
-            let tip = format!("{who} reacted with {}", r.emoji());
+            let label = reaction_label(r, custom_emoji);
+            let tip = format!("{who} reacted with {label}");
             if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip).clicked() {
                 clicked = Some(r.key.clone());
             }
         }
     });
     clicked
+}
+
+fn reaction_label(r: &Reaction, custom: &[crate::model::CustomEmoji]) -> String {
+    let Some((shortcut, _)) = r.key.split_once(';') else {
+        return r.emoji();
+    };
+    format!(":{}:", custom.iter().find(|e| e.key == r.key).map_or(shortcut, |e| e.name.as_str()))
 }
 
 #[cfg(test)]
@@ -969,7 +978,17 @@ mod tests {
         assert_eq!(reacted(&r(&[], 3), &names), "3 people");
     }
 
-    use super::{Reaction, initials, reacted, split_matches};
+    #[test]
+    fn custom_reaction_label_uses_shortcut() {
+        let r = Reaction { key: "wave;obj".into(), count: 1, mine: false, who: vec![] };
+        let custom = crate::model::CustomEmoji { key: r.key.clone(), name: "hello-wave".into(), keywords: vec![], src: String::new() };
+        assert_eq!(reaction_label(&r, &[custom]), ":hello-wave:");
+        assert_eq!(reaction_label(&r, &[]), ":wave:");
+        let regular = Reaction { key: "heart".into(), ..r };
+        assert_eq!(reaction_label(&regular, &[]), "❤");
+    }
+
+    use super::{Reaction, initials, reacted, reaction_label, split_matches};
 
     #[test]
     fn finds_matches_to_mark() {
