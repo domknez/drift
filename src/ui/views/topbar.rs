@@ -509,6 +509,13 @@ fn user_menu(ui: &mut Ui, ws: &mut Workspace, rect: Rect) -> Option<Request> {
                 }
             }
             None => {
+                if let Some(until) = ws.quiet_until() {
+                    let label = format!("Quiet hours until {}", time::until(until, now));
+                    if menu_row(ui, &label, "Settings", p.accent) {
+                        ws.settings = Some(super::settings::Page::Notifications);
+                        ui.close();
+                    }
+                }
                 if menu_row(ui, "Pause notifications for 1 hour", "", p.text) {
                     request = Some(Request::Pause(Some(now + 3_600_000)));
                     ui.close();

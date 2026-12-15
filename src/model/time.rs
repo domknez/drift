@@ -216,6 +216,22 @@ pub fn day_number(ms: i64) -> i64 {
     days_from_civil(c.year, c.month, c.day)
 }
 
+/// A time later this week, for "until …": `08:00` today, `tomorrow 08:00`, `Monday 08:00`.
+pub fn until(ms: i64, now: i64) -> String {
+    let (d, today) = (day_number(ms), day_number(now));
+    match d - today {
+        ..=0 => clock(ms),
+        1 => format!("tomorrow {}", clock(ms)),
+        _ => format!("{} {}", weekday(d), clock(ms)),
+    }
+}
+
+/// The local day of the week at `ms`: 0 for Monday to 6 for Sunday.
+pub fn weekday_number(ms: i64) -> i64 {
+    // Day 0, 1970-01-01, was a Thursday.
+    (day_number(ms) + 3).rem_euclid(7)
+}
+
 /// A card's date and time functions (`{{DATE(2026-10-30T16:48:44Z, SHORT)}}`,
 /// `{{TIME(2026-10-30T16:48:44Z)}}`) as the local date and time; Teams fills them in
 /// the same way. Anything it can't read stays as it was.

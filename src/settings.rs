@@ -232,6 +232,42 @@ pub struct Options {
     pub markdown_hints: bool,
     /// `:)` and the like become emoji as they're typed.
     pub emoticons: bool,
+    /// No notifications from `quiet_from` to `quiet_to` (minutes past midnight, local
+    /// time; overnight when `quiet_from` is the later one), nor at weekends with
+    /// `quiet_weekends`.
+    pub quiet_hours: bool,
+    pub quiet_from: u16,
+    pub quiet_to: u16,
+    pub quiet_weekends: bool,
+}
+
+impl Options {
+    /// Whether it's quiet at `minutes` past midnight on `weekday` (0 is Monday).
+    pub fn quiet_at(&self, minutes: i64, weekday: i64) -> bool {
+        if !self.quiet_hours {
+            return false;
+        }
+        let (from, to) = (i64::from(self.quiet_from), i64::from(self.quiet_to));
+        let hours = match from.cmp(&to) {
+            std::cmp::Ordering::Less => (from..to).contains(&minutes),
+            std::cmp::Ordering::Greater => minutes >= from || minutes < to,
+            std::cmp::Ordering::Equal => false,
+        };
+        hours || (self.quiet_weekends && weekday.rem_euclid(7) >= 5)
+    }
+
+    /// How many minutes it stays quiet from `minutes` past midnight on `weekday`
+    /// (0 is Monday); None when it isn't quiet then.
+    pub fn quiet_left(&self, minutes: i64, weekday: i64) -> Option<i64> {
+        if !self.quiet_at(minutes, weekday) {
+            return None;
+        }
+        // A minute at a time, a week at most (it can't be quiet all week).
+        (1..=7 * 1440).find(|step| {
+            let m = minutes + step;
+            !self.quiet_at(m.rem_euclid(1440), weekday + m.div_euclid(1440))
+        })
+    }
 }
 
 impl Default for Options {
@@ -248,6 +284,10 @@ impl Default for Options {
             enter_sends: true,
             markdown_hints: true,
             emoticons: true,
+            quiet_hours: false,
+            quiet_from: 18 * 60,
+            quiet_to: 8 * 60,
+            quiet_weekends: true,
         }
     }
 }
@@ -326,6 +366,7 @@ impl Prefs {
                     Some("false") => false,
                     _ => default,
                 };
+                let clock = |k: &str| get(k).and_then(crate::model::time::parse_clock).and_then(|m| u16::try_from(m).ok());
                 let hidden: Vec<&str> = get("hidden_tabs").map(|v| v.split(',').collect()).unwrap_or_default();
                 Options {
                     activity_tab: !hidden.contains(&"activity"),
@@ -339,6 +380,10 @@ impl Prefs {
                     enter_sends: get("send_with") != Some("cmd-enter"),
                     markdown_hints: flag("markdown_hints", d.markdown_hints),
                     emoticons: flag("emoticons", d.emoticons),
+                    quiet_hours: flag("quiet_hours", d.quiet_hours),
+                    quiet_from: clock("quiet_from").unwrap_or(d.quiet_from),
+                    quiet_to: clock("quiet_to").unwrap_or(d.quiet_to),
+                    quiet_weekends: flag("quiet_weekends", d.quiet_weekends),
                 }
             },
             paused_until: get("paused_until").and_then(|v| v.parse().ok()),
@@ -396,8 +441,9 @@ impl Prefs {
         }
     }
 
-    fn values(&self) -> [(&'static str, String); 28] {
+    fn values(&self) -> [(&'static str, String); 32] {
         let flag = |on: bool| if on { "true" } else { "false" }.to_string();
+        let clock = |m: u16| format!("{:02}:{:02}", m / 60, m % 60);
         let o = &self.options;
         let hidden_tabs: Vec<&str> = [(o.activity_tab, "activity"), (o.teams_tab, "teams"), (o.calendar_tab, "calendar")]
             .into_iter()
@@ -416,6 +462,10 @@ impl Prefs {
             ("notification_sound", flag(o.sound)),
             ("notification_text", flag(o.notification_text)),
             ("paused_until", self.paused_until.map_or(String::new(), |at| at.to_string())),
+            ("quiet_from", clock(o.quiet_from)),
+            ("quiet_hours", flag(o.quiet_hours)),
+            ("quiet_to", clock(o.quiet_to)),
+            ("quiet_weekends", flag(o.quiet_weekends)),
             ("send_with", if o.enter_sends { "enter" } else { "cmd-enter" }.into()),
             ("conversation", self.conversation.clone().unwrap_or_default()),
             ("dark_theme", self.dark_theme.key().into()),
@@ -464,7 +514,7 @@ fn merge(text: &str, changes: &[(&str, String)]) -> String {
 mod tests {
     use super::*;
 
-    const SAVED: &str = "accent=teal\naccepted=19:a_b@unq.gbl.spaces\nauto_update=false\nchannel_posts=false\ncompact=true\nconversation=19:abc@thread.v2\ndark_theme=slate\nemoticons=false\nfolded=meetings,team:19:t@thread.tacv2\nfollowing=19:prs@thread.tacv2\nhidden=19:old@thread.v2|1793000000000\nhidden_tabs=teams,calendar\nlight_theme=cool\nlist_previews=false\nlist_width=360\nmarkdown_hints=false\nmuted=19:x@thread.v2,19:y\nnotification_sound=false\nnotification_text=false\nnotifications=false\npaused_until=1793000000000\nrecent_emoji=yes,wave;0-weu-d1-abc\nrequests_seen=1793000000000\nsend_with=cmd-enter\nsidebar=rail\ntabs=19:abc@thread.v2,19:x@thread.v2\ntext_size=110\ntheme=light\n";
+    const SAVED: &str = "accent=teal\naccepted=19:a_b@unq.gbl.spaces\nauto_update=false\nchannel_posts=false\ncompact=true\nconversation=19:abc@thread.v2\ndark_theme=slate\nemoticons=false\nfolded=meetings,team:19:t@thread.tacv2\nfollowing=19:prs@thread.tacv2\nhidden=19:old@thread.v2|1793000000000\nhidden_tabs=teams,calendar\nlight_theme=cool\nlist_previews=false\nlist_width=360\nmarkdown_hints=false\nmuted=19:x@thread.v2,19:y\nnotification_sound=false\nnotification_text=false\nnotifications=false\npaused_until=1793000000000\nquiet_from=19:30\nquiet_hours=true\nquiet_to=07:00\nquiet_weekends=false\nrecent_emoji=yes,wave;0-weu-d1-abc\nrequests_seen=1793000000000\nsend_with=cmd-enter\nsidebar=rail\ntabs=19:abc@thread.v2,19:x@thread.v2\ntext_size=110\ntheme=light\n";
 
     #[test]
     fn reads_a_saved_file() {
@@ -481,8 +531,30 @@ mod tests {
         assert!(o.activity_tab && !o.teams_tab && !o.calendar_tab);
         assert!(o.compact && !o.list_previews && !o.sound && !o.notification_text && !o.channel_posts);
         assert!(!o.enter_sends && !o.markdown_hints && !o.emoticons);
+        assert!(o.quiet_hours && !o.quiet_weekends);
+        assert_eq!((o.quiet_from, o.quiet_to), (19 * 60 + 30, 7 * 60));
         assert_eq!(p.paused_until, Some(1793000000000));
         assert_eq!(p.requests_seen, 1793000000000);
+    }
+
+    #[test]
+    fn quiet_hours_overnight_and_at_weekends() {
+        let o = Options { quiet_hours: true, ..Options::default() };
+        let at = |h: i64, m: i64, day: i64| o.quiet_at(h * 60 + m, day);
+        // Monday: quiet until 8:00 and from 18:00.
+        assert!(at(7, 59, 0) && !at(8, 0, 0) && !at(17, 59, 0) && at(18, 0, 0) && at(23, 59, 0));
+        // Saturday and Sunday all day; Monday morning as any.
+        assert!(at(12, 0, 5) && at(12, 0, 6));
+        assert_eq!(o.quiet_left(18 * 60, 0), Some(14 * 60));
+        // Friday evening to Monday 8:00.
+        assert_eq!(o.quiet_left(20 * 60, 4), Some(4 * 60 + 2 * 1440 + 8 * 60));
+        assert_eq!(o.quiet_left(12 * 60, 2), None);
+        let weekdays = Options { quiet_weekends: false, ..o };
+        assert!(!weekdays.quiet_at(12 * 60, 5));
+        // In the day, from earlier to later.
+        let day = Options { quiet_from: 12 * 60, quiet_to: 13 * 60, quiet_weekends: false, ..o };
+        assert!(day.quiet_at(12 * 60 + 30, 1) && !day.quiet_at(13 * 60, 1) && !day.quiet_at(11 * 60, 1));
+        assert!(!Options::default().quiet_at(3 * 60, 6));
     }
 
     #[test]

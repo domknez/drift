@@ -1167,9 +1167,23 @@ impl Workspace {
             .collect()
     }
 
-    /// Whether notifications are on and not paused.
+    /// Whether notifications of messages are on, not paused and not in quiet hours.
     pub fn may_notify(&self) -> bool {
+        self.may_remind() && self.quiet_until().is_none()
+    }
+
+    /// Whether reminders the user asked for (meetings) may notify: notifications on
+    /// and not paused, quiet hours or not.
+    fn may_remind(&self) -> bool {
         self.notifications && !self.paused_until.is_some_and(|until| crate::model::time::now_ms() < until)
+    }
+
+    /// When the quiet hours under way end (Unix ms, on the minute); None outside them.
+    pub fn quiet_until(&self) -> Option<i64> {
+        use crate::model::time;
+        let now = time::now_ms();
+        let left = self.options.quiet_left(time::minutes_of_day(now), time::weekday_number(now))?;
+        Some(now - now.rem_euclid(60_000) + left * 60_000)
     }
 
     /// What a system notification says of a message: its text, or only that there's
@@ -1234,7 +1248,7 @@ impl Workspace {
             return;
         }
         if !self.may_notify() {
-            log_debug!("notify: {} new, but notifications are off or paused", new.len());
+            log_debug!("notify: {} new, but notifications are off, paused or quiet", new.len());
             return;
         }
         log_debug!(
@@ -1317,7 +1331,7 @@ impl Workspace {
         }
         for m in due {
             self.reminded.insert(reminder_key(&m));
-            if !self.may_notify() {
+            if !self.may_remind() {
                 continue;
             }
             let minutes = (m.start - now) / 60_000;

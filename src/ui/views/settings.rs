@@ -267,6 +267,37 @@ fn notifications(ui: &mut Ui, ws: &Workspace) -> Option<Request> {
     }
     ui.add_space(8.0);
     divider(ui);
+    menu_label(ui, "Quiet hours");
+    let clock = |m: u16| format!("{:02}:{:02}", m / 60, m % 60);
+    let sub = format!(
+        "Silent from {} to {}{} (reminders still come)",
+        clock(o.quiet_from),
+        clock(o.quiet_to),
+        if o.quiet_weekends { " and at weekends" } else { "" }
+    );
+    if switch_row(ui, "Quiet hours", &sub, o.quiet_hours) {
+        to.quiet_hours = !o.quiet_hours;
+    }
+    if o.quiet_hours {
+        ui.horizontal(|ui| {
+            ui.set_min_height(36.0);
+            ui.add_space(10.0);
+            ui.label(RichText::new("From").font(ty::small()).color(p.dim));
+            if let Some(m) = clock_stepper(ui, o.quiet_from) {
+                to.quiet_from = m;
+            }
+            ui.add_space(16.0);
+            ui.label(RichText::new("to").font(ty::small()).color(p.dim));
+            if let Some(m) = clock_stepper(ui, o.quiet_to) {
+                to.quiet_to = m;
+            }
+        });
+        if switch_row(ui, "Weekends too", "All of Saturday and Sunday", o.quiet_weekends) {
+            to.quiet_weekends = !o.quiet_weekends;
+        }
+    }
+    ui.add_space(8.0);
+    divider(ui);
     menu_label(ui, "Channels");
     let sub = "Each new post (off: only mentions and replies)";
     if switch_row(ui, "Posts in followed channels", sub, o.channel_posts) {
@@ -284,6 +315,29 @@ fn notifications(ui: &mut Ui, ws: &Workspace) -> Option<Request> {
         }
     }
     request.or((to != o).then_some(Request::Options(to)))
+}
+
+/// A time of day, half an hour earlier or later with the arrows: ‹ 18:00 ›. Returns
+/// the one picked.
+fn clock_stepper(ui: &mut Ui, minutes: u16) -> Option<u16> {
+    let p = colors();
+    let step = |by: i32| (i32::from(minutes) + by).rem_euclid(24 * 60) as u16;
+    let arrow = |ui: &mut Ui, text: &str, hint: &str| {
+        ui.add(egui::Button::new(RichText::new(text).font(ty::small_strong()).color(p.dim)).frame(false).min_size(vec2(22.0, 26.0)))
+            .on_hover_text(hint)
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+    };
+    let mut picked = None;
+    if arrow(ui, "‹", "Half an hour earlier") {
+        picked = Some(step(-30));
+    }
+    let text = format!("{:02}:{:02}", minutes / 60, minutes % 60);
+    ui.label(RichText::new(text).font(ty::small_strong()).color(p.text));
+    if arrow(ui, "›", "Half an hour later") {
+        picked = Some(step(30));
+    }
+    picked
 }
 
 /// How the composer sends, and what it does as one types.
