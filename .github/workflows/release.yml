@@ -1,7 +1,7 @@
 # Build drift for macOS, Linux and Windows and publish them as a GitHub release.
 #
 # Runs for a version tag pushed by hand (v1.2.0), and from tag.yml for the tag it
-# makes when it is run by hand.
+# makes (when a pull request is merged, or when it is run by hand).
 name: Release
 
 on:
@@ -29,7 +29,9 @@ jobs:
       fail-fast: true
       matrix:
         include:
-          - { name: macos, os: macos-latest }
+          # Intel: GitHub's Apple silicon runners are often too busy to get one. It builds
+          # for Apple silicon as well.
+          - { name: macos, os: macos-15-intel }
           # The oldest runner there is: the binary needs the glibc it's built against or newer.
           - { name: linux-x86_64, os: ubuntu-22.04 }
           - { name: windows-x86_64, os: windows-latest }
@@ -44,7 +46,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: stable
-          targets: ${{ matrix.os == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          targets: ${{ matrix.name == 'macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
       - name: System libraries (Linux)
         if: runner.os == 'Linux'
         run: ./.github/linux-deps.sh
