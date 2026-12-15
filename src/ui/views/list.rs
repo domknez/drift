@@ -909,11 +909,11 @@ fn row(ui: &mut Ui, ws: &mut Workspace, d: &Directory, c: &Conversation) {
     ui.painter().galley(pos2(right - time_w, time_y), galley, p.faint);
     // Under the time, or before it when there's one line.
     let mark = if previews { pos2(right - 5.0, rect.bottom() - pad - 7.0) } else { pos2(right - time_w - 10.0, rect.center().y) };
-    if c.muted {
-        icons::paint(ui.painter(), Rect::from_center_size(mark, vec2(13.0, 13.0)), Icon::Mute, p.faint);
-    } else if ws.is_mentions_only(&c.id) {
+    if ws.is_mentions_only(&c.id) {
         // Notifies only for mentions: an @, in the accent when something's unread.
         ui.painter().text(mark, Align2::CENTER_CENTER, "@", ty::small_strong(), if c.unread { p.accent } else { p.faint });
+    } else if c.muted {
+        icons::paint(ui.painter(), Rect::from_center_size(mark, vec2(13.0, 13.0)), Icon::Mute, p.faint);
     } else if c.unread {
         ui.painter().circle_filled(mark, 4.5, p.accent_fill);
     }
@@ -1001,11 +1001,11 @@ pub fn conversation_menu(ui: &mut Ui, ws: &mut Workspace, c: &Conversation) {
         ws.set_muted(&c.id, !c.muted);
         ui.close();
     }
-    if matches!(c.kind, Kind::Chat | Kind::Meeting) && !c.muted {
+    if matches!(c.kind, Kind::Chat | Kind::Meeting) {
         let only = ws.is_mentions_only(&c.id);
         if ui
             .button(if only { "Notify about every message" } else { "Notify only for mentions" })
-            .on_hover_text("Only messages that @mention you notify; the others still show unread")
+            .on_hover_text("Only messages that @mention you notify, muted or not; the others still show unread")
             .clicked()
         {
             ws.set_mentions_only(&c.id, !only);

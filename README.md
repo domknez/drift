@@ -59,7 +59,7 @@ a fraction of the memory the official app keeps busy doing nothing.
 - **Notifications** for new messages in your chats and meeting chats, and for mentions
   and replies (Activity), with a sound of drift's own; a click opens the conversation.
   Channels you pick ("Notify about every post") notify for every post. Chats you pick
-  ("Notify only for mentions", marked @ in the list) notify only when you're @mentioned. Muted chats and
+  ("Notify only for mentions", marked @ in the list) notify only when you're @mentioned, muted ones too. Muted chats and
   the one on screen stay quiet; the Dock icon shows how many chats are unread. Pause
   them for an hour or until tomorrow from the menu under your picture, or keep quiet
   hours (18:00 to 08:00 and weekends, say) in Settings; sound, message text and
