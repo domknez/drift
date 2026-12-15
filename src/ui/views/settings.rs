@@ -298,6 +298,13 @@ fn notifications(ui: &mut Ui, ws: &Workspace) -> Option<Request> {
     }
     ui.add_space(8.0);
     divider(ui);
+    menu_label(ui, "Keywords");
+    if let Some(words) = keywords(ui, &ws.keywords) {
+        request = Some(Request::Keywords(words));
+    }
+    note(ui, "Each notifies when written in any chat or channel, muted ones too. Commas between them.");
+    ui.add_space(8.0);
+    divider(ui);
     menu_label(ui, "Channels");
     let sub = "Each new post (off: only mentions and replies)";
     if switch_row(ui, "Posts in followed channels", sub, o.channel_posts) {
@@ -315,6 +322,37 @@ fn notifications(ui: &mut Ui, ws: &Workspace) -> Option<Request> {
         }
     }
     request.or((to != o).then_some(Request::Options(to)))
+}
+
+/// The keywords as a line to edit, saved when it's left (or Enter): the new ones if
+/// they changed.
+fn keywords(ui: &mut Ui, saved: &[String]) -> Option<Vec<String>> {
+    let id = ui.make_persistent_id("keywords");
+    let mut text = ui.data_mut(|d| d.get_temp::<String>(id)).unwrap_or_else(|| saved.join(", "));
+    let mut field = None;
+    ui.horizontal(|ui| {
+        ui.add_space(10.0);
+        field = Some(
+            ui.add(
+                egui::TextEdit::singleline(&mut text)
+                    .hint_text("drift, release, your name")
+                    .font(ty::small())
+                    .desired_width(ui.available_width() - 10.0)
+                    .margin(Margin::symmetric(10, 7)),
+            ),
+        );
+    });
+    let field = field?;
+    if field.has_focus() {
+        ui.data_mut(|d| d.insert_temp(id, text));
+        return None;
+    }
+    ui.data_mut(|d| d.remove::<String>(id));
+    if !field.lost_focus() {
+        return None;
+    }
+    let words: Vec<String> = text.split(',').map(str::trim).filter(|w| !w.is_empty()).map(str::to_string).collect();
+    (words != saved).then_some(words)
 }
 
 /// A time of day, half an hour earlier or later with the arrows: ‹ 18:00 ›. Returns

@@ -223,6 +223,8 @@ pub struct Workspace {
     pub options: crate::settings::Options,
     /// Notifications paused until then (Unix ms), from the user's menu.
     pub paused_until: Option<i64>,
+    /// Words that notify wherever they're written, from Settings.
+    pub keywords: Vec<String>,
     /// The newest message seen in each conversation (notifications are for newer ones).
     seen: HashMap<String, i64>,
     seen_once: bool,
@@ -541,6 +543,7 @@ impl Workspace {
             notifications: true,
             options: Default::default(),
             paused_until: None,
+            keywords: Vec::new(),
             seen: HashMap::new(),
             seen_once: false,
             clicked: std::sync::mpsc::channel(),
@@ -1229,7 +1232,17 @@ impl Workspace {
                 Kind::Channel => self.options.channel_posts && follow.covers(last) && fresh && !self.is_mine(last),
                 _ => false,
             };
-            if wanted {
+            // A keyword notifies from any channel, and from a muted chat.
+            let keyword = || {
+                self.seen_once
+                    && newer
+                    && !c.request
+                    && !on_screen
+                    && !self.is_mine(last)
+                    && matches!(c.kind, Kind::Chat | Kind::Meeting | Kind::Channel)
+                    && has_keyword(&last.text, &self.keywords)
+            };
+            if wanted || keyword() {
                 new.push(c);
             } else if self.seen_once && newer && !self.is_mine(last) && c.kind != Kind::Feed {
                 // Something new from someone else that won't notify, and why (ids only).
@@ -2692,6 +2705,19 @@ const REMIND_BEFORE: i64 = 60_000;
 const REMIND_AFTER: i64 = 5 * 60_000;
 
 /// A meeting as reminded of: by id and start, so a meeting moved is reminded of again.
+/// Whether `text` has one of `keywords` as a word (or words) of its own, in any case:
+/// "drift" in "Drift is out", not in "drifting".
+fn has_keyword(text: &str, keywords: &[String]) -> bool {
+    if keywords.is_empty() {
+        return false;
+    }
+    let text = text.to_lowercase();
+    let word = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+    keywords.iter().map(|k| k.trim().to_lowercase()).filter(|k| !k.is_empty()).any(|k| {
+        text.match_indices(k.as_str()).any(|(at, _)| !word(text[..at].chars().next_back()) && !word(text[at + k.len()..].chars().next()))
+    })
+}
+
 fn reminder_key(m: &Meeting) -> String {
     format!("{}@{}", m.id, m.start)
 }
@@ -2714,6 +2740,19 @@ fn reminders<'a>(meetings: &'a [Meeting], now: i64, reminded: &HashSet<String>) 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn keywords_are_whole_words_in_any_case() {
+        let k = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        assert!(super::has_keyword("Drift is out!", &k(&["drift"])));
+        assert!(super::has_keyword("is the (drift) build green", &k(&["drift"])));
+        assert!(!super::has_keyword("drifting along", &k(&["drift"])));
+        assert!(super::has_keyword("the Release Train leaves at 3", &k(&["release train"])));
+        assert!(super::has_keyword("ping Domagoj?", &k(&["x", "domagoj"])));
+        assert!(super::has_keyword("Čađa", &k(&["čađa"])));
+        assert!(!super::has_keyword("anything", &k(&[" "])));
+        assert!(!super::has_keyword("drift", &[]));
+    }
+
     use super::*;
 
     fn workspace(open: &str) -> Workspace {

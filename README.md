@@ -62,7 +62,8 @@ a fraction of the memory the official app keeps busy doing nothing.
   the one on screen stay quiet; the Dock icon shows how many chats are unread. Pause
   them for an hour or until tomorrow from the menu under your picture, or keep quiet
   hours (18:00 to 08:00 and weekends, say) in Settings; sound, message text and
-  channel posts there too
+  channel posts there too. Keywords (your name, a project's) notify wherever they're
+  written, in any channel or muted chat
 - **Profiles**: click someone's name or picture (in a message, the people panel, or a one-on-one
   chat's header) for their card: title and department, how they show and what they're doing,
   their status message, out of office and until when (with their automatic reply), email, phone,

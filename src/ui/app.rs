@@ -74,6 +74,8 @@ pub enum Request {
     Options(crate::settings::Options),
     /// Pause notifications until then (Unix ms), or no longer.
     Pause(Option<i64>),
+    /// The words that notify wherever they're written.
+    Keywords(Vec<String>),
     /// Turn updating automatically on or off.
     AutoUpdate(bool),
     CheckForUpdates,
@@ -295,6 +297,7 @@ impl App {
             Request::Notifications(on) => self.prefs.update(|p| p.notifications = on),
             Request::Options(options) => self.prefs.update(|p| p.options = options),
             Request::Pause(until) => self.prefs.update(|p| p.paused_until = until),
+            Request::Keywords(words) => self.prefs.update(|p| p.keywords = words),
             Request::AutoUpdate(on) => {
                 self.updates.auto = on;
                 self.prefs.update(|p| p.auto_update = on);
@@ -338,6 +341,9 @@ impl eframe::App for App {
             workspace.notifications = self.prefs.notifications;
             workspace.options = self.prefs.options;
             workspace.paused_until = self.prefs.paused_until;
+            if workspace.keywords != self.prefs.keywords {
+                workspace.keywords = self.prefs.keywords.clone();
+            }
             // The saved reminders (not the demo's: it keeps its own in memory).
             if workspace.reminders.is_none() {
                 workspace.reminders = Some(if self.keep_drafts { crate::reminders::Reminders::load() } else { Default::default() });
@@ -378,6 +384,9 @@ impl eframe::App for App {
                 workspace.notifications = self.prefs.notifications;
                 workspace.options = self.prefs.options;
                 workspace.paused_until = self.prefs.paused_until;
+                if workspace.keywords != self.prefs.keywords {
+                    workspace.keywords = self.prefs.keywords.clone();
+                }
                 if workspace.muted_here.is_none() {
                     workspace.muted_here = Some(self.prefs.muted.iter().cloned().collect());
                 }
