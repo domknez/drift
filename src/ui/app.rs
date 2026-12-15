@@ -144,6 +144,10 @@ impl App {
             if let Ok(page) = std::env::var("DRIFT_DEMO_SETTINGS") {
                 workspace.settings = Some(views::settings::Page::from_key(&page));
             }
+            // DRIFT_DEMO_BESIDE=<id>: that conversation beside the open one.
+            if let Ok(id) = std::env::var("DRIFT_DEMO_BESIDE") {
+                workspace.open_beside(&id);
+            }
             // DRIFT_DEMO_PINS=1: the list of pinned messages open.
             workspace.pins_open = std::env::var_os("DRIFT_DEMO_PINS").is_some();
             // DRIFT_DEMO_SWITCHER=<query>: the quick switcher open, with that typed.

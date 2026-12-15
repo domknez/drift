@@ -124,7 +124,7 @@ fn composer_id(reply: bool) -> egui::Id {
     egui::Id::unique(if reply { "reply-composer" } else { "composer" })
 }
 
-fn focus_composer(ui: &Ui, reply: bool) {
+pub(super) fn focus_composer(ui: &Ui, reply: bool) {
     ui.memory_mut(|m| m.request_focus(composer_id(reply)));
 }
 

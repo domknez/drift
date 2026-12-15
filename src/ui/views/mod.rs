@@ -1,6 +1,7 @@
 //! One file per part of the window: the top bar, the list, the conversation, the
 //! thread beside it, and the sign-in page. Panels float on the canvas.
 
+pub mod beside;
 mod call;
 pub mod conversation;
 pub mod emoji_picker;
@@ -201,8 +202,10 @@ pub fn workspace(ui: &mut egui::Ui, ws: &mut Workspace, look: Look, updates: &Up
         };
 
         let mut main = Rect::from_min_max(pos2(list.right() + gap, body.top()), body.max);
+        // Two conversations side by side, when there's room for both.
+        let split = ws.beside.is_some() && ws.open.is_some() && main.width() >= 2.0 * metrics::MAIN_NARROWEST + gap;
         let thread = Rect::from_min_max(pos2(body.right() - metrics::THREAD_WIDTH.min(main.width()), body.top()), body.max);
-        let beside = thread.left() - gap - main.left() >= metrics::MAIN_NARROWEST;
+        let beside = !split && thread.left() - gap - main.left() >= metrics::MAIN_NARROWEST;
         if ws.thread.is_some() && beside {
             main.max.x = thread.left() - gap;
             thread::show(&mut panel(ui, thread), ws);
@@ -218,9 +221,26 @@ pub fn workspace(ui: &mut egui::Ui, ws: &mut Workspace, look: Look, updates: &Up
             tabs::show(ui, ws, strip);
             main.min.y = strip.bottom();
         }
-        conversation::show(&mut panel(ui, main), ws);
-        if ws.thread.is_some() && !beside {
-            thread::show(&mut panel(ui, thread), ws);
+        if split {
+            // The open one and the one beside, in halves; a thread opens over the one beside.
+            let half = ((main.width() - gap) / 2.0).floor();
+            let left = Rect::from_min_size(main.min, vec2(half, main.height()));
+            let right = Rect::from_min_max(pos2(left.right() + gap, main.top()), main.max);
+            let (here, there) = if ws.beside_left { (right, left) } else { (left, right) };
+            conversation::show(&mut panel(ui, here), ws);
+            if ws.thread.is_some() {
+                thread::show(&mut panel(ui, there), ws);
+            } else {
+                beside::show(&mut panel(ui, there), ws);
+            }
+            // The one written in, outlined.
+            let stroke = egui::Stroke::new(1.5, p.accent_fill.gamma_multiply(0.5));
+            ui.painter().rect_stroke(here, egui::CornerRadius::same(metrics::PANEL_RADIUS), stroke, egui::StrokeKind::Inside);
+        } else {
+            conversation::show(&mut panel(ui, main), ws);
+            if ws.thread.is_some() && !beside {
+                thread::show(&mut panel(ui, thread), ws);
+            }
         }
         // The gap beside the list widens or narrows it when dragged (a double click
         // puts it back); dragged far enough, it becomes the rail, or the rail the list.

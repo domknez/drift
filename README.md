@@ -89,6 +89,9 @@ a fraction of the memory the official app keeps busy doing nothing.
 - **Settings (⌘,):** themes, accent and text size; which tabs the top bar shows; a
   compact list, with or without message previews; what notifies; Enter or ⌘Enter to
   send
+- **Side by side:** *Open beside* in a conversation's right-click menu shows it next
+  to the open one; a click in it brings it forward to write in, and the other goes
+  beside
 - **Pin and unpin** chats and channels from their right-click menu
 - **Pinned messages** in a strip under the conversation's header: click it to go to
   the message, or open the list of all of them

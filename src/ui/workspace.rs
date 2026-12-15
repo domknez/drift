@@ -118,6 +118,13 @@ pub struct Workspace {
     /// What a plain click last put in the open tab, and what was there before: a
     /// double click on it then gives it a tab of its own and puts that back.
     tab_replaced: Option<(ConversationId, ConversationId)>,
+    /// A second conversation beside the open one (split view): shown as last fetched,
+    /// and made the open one by a click in it.
+    pub beside: Option<ConversationId>,
+    /// It's on the left of the open one (they swap places as they swap roles).
+    pub beside_left: bool,
+    beside_load: Load<(ConversationId, Vec<Message>), Error>,
+    beside_at: Option<Instant>,
     /// The conversations open before, the latest last, and those gone back from.
     back: Vec<ConversationId>,
     forward: Vec<ConversationId>,
@@ -486,6 +493,10 @@ impl Workspace {
             directory_at: None,
             chat_tabs: open.iter().cloned().collect(),
             tab_replaced: None,
+            beside: None,
+            beside_left: false,
+            beside_load: Load::Idle,
+            beside_at: None,
             back: Vec::new(),
             forward: Vec::new(),
             stepping: false,
@@ -735,6 +746,26 @@ impl Workspace {
             Some(i) => self.chat_tabs.insert(i + 1, id.to_string()),
             None => self.chat_tabs.push(id.to_string()),
         }
+    }
+
+    /// Show `id` beside the open conversation (or open it, with none open).
+    pub fn open_beside(&mut self, id: &str) {
+        if self.open.is_none() {
+            self.open(id);
+            return;
+        }
+        if self.open.as_deref() == Some(id) {
+            return;
+        }
+        self.beside = Some(id.to_string());
+        self.beside_left = false;
+        self.beside_load = Load::Idle;
+        self.beside_at = None;
+    }
+
+    /// The conversation beside's messages, as last fetched.
+    pub fn beside_messages(&self) -> Option<Vec<Message>> {
+        self.cache.get(self.beside.as_deref()?).cloned()
     }
 
     /// Open `id` in a tab of its own (⌘-click, a double click). Just opened in the
@@ -2072,6 +2103,13 @@ impl Workspace {
                 Err(e) => self.failed(e),
             }
         }
+        if let Some(result) = self.beside_load.take() {
+            match result {
+                Ok((id, messages)) => self.cache_messages(&id, &messages),
+                Err(Error::SignedOut) => return Some(Outcome::SignedOut),
+                Err(e) => log_debug!("the conversation beside: {e}"),
+            }
+        }
         if let Some(result) = self.prefetch_load.take() {
             match result {
                 Ok((id, messages)) => self.cache_messages(&id, &messages),
@@ -2102,6 +2140,14 @@ impl Workspace {
             self.messages_at = Some(Instant::now());
             let backend = self.backend.clone();
             self.messages_load = Load::start(ctx, move || backend.messages(&id).map(|m| (id, m)));
+        }
+        if let Some(id) = self.beside.clone()
+            && !self.beside_load.is_running()
+            && due(self.beside_at, messages_every)
+        {
+            self.beside_at = Some(Instant::now());
+            let backend = self.backend.clone();
+            self.beside_load = Load::start(ctx, move || backend.messages(&id).map(|m| (id, m)));
         }
         if let Some(id) = self.open.clone()
             && !self.pinned_load.is_running()
@@ -2282,7 +2328,7 @@ impl Workspace {
             if let Some(oldest) = self
                 .cache
                 .iter()
-                .filter(|(k, _)| Some(k.as_str()) != self.open.as_deref())
+                .filter(|(k, _)| Some(k.as_str()) != self.open.as_deref() && Some(k.as_str()) != self.beside.as_deref())
                 .min_by_key(|(_, m)| newest(m))
                 .map(|(k, _)| k.clone())
             {
@@ -2417,9 +2463,19 @@ impl Workspace {
 
     /// Open a conversation; its messages load right away.
     pub fn open(&mut self, id: &str) {
-        self.place_in_tab(id, false);
+        let swap = self.beside.as_deref() == Some(id);
+        if !swap {
+            self.place_in_tab(id, false);
+        }
         if self.open.as_deref() == Some(id) {
             return;
+        }
+        if swap {
+            // The one beside comes to be written in, and the open one goes beside, in
+            // its place; the tabs stay as they are.
+            self.beside = self.open.clone();
+            self.beside_left = !self.beside_left;
+            self.beside_at = None;
         }
         self.keep_draft();
         if let Some(left) = self.open.clone()
@@ -2780,6 +2836,24 @@ mod tests {
         let mut ws = Workspace::new(&ctx, Arc::new(crate::demo::Demo), Some(open.to_string()));
         ws.messages = Some(crate::demo::Demo.messages(open).unwrap());
         ws
+    }
+
+    #[test]
+    fn the_conversation_beside_swaps_with_the_open_one() {
+        let mut ws = workspace("19:a");
+        ws.open("19:a");
+        ws.chat_tabs = vec!["19:a".into()];
+        ws.open_beside("19:a");
+        assert_eq!(ws.beside, None);
+        ws.open_beside("19:b");
+        assert_eq!((ws.open.as_deref(), ws.beside.as_deref(), ws.beside_left), (Some("19:a"), Some("19:b"), false));
+        // A click in it: the two swap, and so do their places; the tabs stay.
+        ws.open("19:b");
+        assert_eq!((ws.open.as_deref(), ws.beside.as_deref(), ws.beside_left), (Some("19:b"), Some("19:a"), true));
+        assert_eq!(ws.chat_tabs, ["19:a"]);
+        // Another one opens as ever, the one beside stays.
+        ws.open("19:c");
+        assert_eq!((ws.open.as_deref(), ws.beside.as_deref()), (Some("19:c"), Some("19:a")));
     }
 
     #[test]

@@ -980,6 +980,15 @@ pub fn conversation_menu(ui: &mut Ui, ws: &mut Workspace, c: &Conversation) {
         ws.open_in_tab(&c.id);
         ui.close();
     }
+    let open_elsewhere = ws.open.as_deref().is_some_and(|o| o != c.id);
+    if open_elsewhere
+        && ws.beside.as_deref() != Some(c.id.as_str())
+        && c.kind != Kind::Feed
+        && ui.button("Open beside").on_hover_text("Side by side with the open conversation").clicked()
+    {
+        ws.open_beside(&c.id);
+        ui.close();
+    }
     let read = if c.unread { "Mark as read" } else { "Mark as unread" };
     if ui.button(read).clicked() {
         ws.set_read(ui.ctx(), &c.id, c.unread);
