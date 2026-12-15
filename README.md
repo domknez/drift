@@ -120,22 +120,20 @@ update* in the top bar; quitting installs it too. Turn it off under your picture
 
 ## Releases
 
-Every commit to `main` that passes CI is tagged with the next patch version
-(`v0.1.0` → `v0.1.1`) and released for all three platforms, by
-`.github/workflows/tag.yml` and `release.yml`. A commit whose message contains
-`[skip release]` isn't released.
+Merging a pull request into `main` tags it with the next patch version
+(`v0.1.0` → `v0.1.1`) and releases it for all three platforms, by
+`.github/workflows/tag.yml` and `release.yml`. A label on the pull request asks for
+something else: `release: minor` (`v0.2.0`), `release: major` (`v1.0.0`) or
+`release: none` (no release). Commits pushed straight to `main` are released by hand:
+*Actions → Tag → Run workflow*, choosing patch, minor or major.
 
-For a bigger step, tag the commit by hand and push the tag; the next automatic
-versions count on from it:
+A version tag pushed by hand starts its own release, and the next versions count on
+from it:
 
 ```sh
 git tag -a v0.2.0 -m "drift 0.2.0" <commit>
 git push origin v0.2.0
 ```
-
-To release a new commit under a version of your choosing, push it together with its
-tag (`git push --atomic origin main v0.2.0`) so it isn't also given the next patch
-version.
 
 ## Build
 
