@@ -393,6 +393,9 @@ impl eframe::App for App {
                 if workspace.following.is_none() {
                     workspace.following = Some(self.prefs.following.iter().cloned().collect());
                 }
+                if workspace.mentions_only.is_none() {
+                    workspace.mentions_only = Some(self.prefs.mentions_only.iter().cloned().collect());
+                }
                 if workspace.accepted.is_none() {
                     workspace.accepted = Some(self.prefs.accepted.iter().cloned().collect());
                 }
@@ -441,6 +444,7 @@ impl eframe::App for App {
                 let requests_seen_before = workspace.requests_seen;
                 let muted_before = workspace.muted_here.clone();
                 let following_before = workspace.following.clone();
+                let mentions_only_before = workspace.mentions_only.clone();
                 let accepted_before = workspace.accepted.clone();
                 let width_before = workspace.list_width;
                 let tabs_before = workspace.chat_tabs.clone();
@@ -533,6 +537,11 @@ impl eframe::App for App {
                     let mut following: Vec<String> = workspace.following.iter().flatten().cloned().collect();
                     following.sort();
                     self.prefs.update(|p| p.following = following);
+                }
+                if workspace.mentions_only != mentions_only_before {
+                    let mut ids: Vec<String> = workspace.mentions_only.iter().flatten().cloned().collect();
+                    ids.sort();
+                    self.prefs.update(|p| p.mentions_only = ids);
                 }
             }
         }

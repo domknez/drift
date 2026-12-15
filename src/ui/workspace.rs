@@ -267,6 +267,8 @@ pub struct Workspace {
     pub muted_here: Option<HashSet<String>>,
     /// Channels followed in drift: every new post notifies (None until the saved ones are in).
     pub following: Option<HashSet<String>>,
+    /// Chats that notify only when the user is mentioned (None until the saved ones are in).
+    pub mentions_only: Option<HashSet<String>>,
     /// Message requests the user has written in, so accepted (Teams leaves them
     /// marked; None until the saved ones are in).
     pub accepted: Option<HashSet<String>>,
@@ -563,6 +565,7 @@ impl Workspace {
             recent: Vec::new(),
             muted_here: None,
             following: None,
+            mentions_only: None,
             accepted: None,
             hidden: None,
             composer_text: [20.0; 2],
@@ -1228,7 +1231,8 @@ impl Workspace {
             // items for these come late or not at all, so the channel itself is watched.
             let follow = if self.is_following(&c.id) { Follow::Everything } else { directory.follow(&c.id) };
             let wanted = match c.kind {
-                Kind::Chat | Kind::Meeting => fresh && !self.is_mine(last),
+                // Mentions only: those come through Activity.
+                Kind::Chat | Kind::Meeting => fresh && !self.is_mine(last) && !self.is_mentions_only(&c.id),
                 Kind::Channel => self.options.channel_posts && follow.covers(last) && fresh && !self.is_mine(last),
                 _ => false,
             };
@@ -1686,6 +1690,21 @@ impl Workspace {
 
     pub fn is_following(&self, id: &str) -> bool {
         self.following.as_ref().is_some_and(|f| f.contains(id))
+    }
+
+    /// Whether a chat notifies only when the user is mentioned.
+    pub fn is_mentions_only(&self, id: &str) -> bool {
+        self.mentions_only.as_ref().is_some_and(|f| f.contains(id))
+    }
+
+    /// Have a chat notify only when the user is mentioned, or about every message.
+    pub fn set_mentions_only(&mut self, id: &str, on: bool) {
+        let set = self.mentions_only.get_or_insert_default();
+        if on {
+            set.insert(id.to_string());
+        } else {
+            set.remove(id);
+        }
     }
 
     /// The id of the open conversation's newest message Teams has (one still on its
@@ -2504,7 +2523,8 @@ impl Workspace {
         let told_by_chat = |m: &Message| {
             let Some(source) = &m.source else { return false };
             let chat = directory.and_then(|d| d.conversation(&source.conversation));
-            source.what.starts_with("mention") && chat.is_some_and(|c| matches!(c.kind, Kind::Chat | Kind::Meeting) && !c.muted)
+            source.what.starts_with("mention")
+                && chat.is_some_and(|c| matches!(c.kind, Kind::Chat | Kind::Meeting) && !c.muted && !self.is_mentions_only(&c.id))
         };
         let new: Vec<&Message> = new.iter().filter(|m| m.author.id != self.me_id && !told_by_chat(m)).collect();
         let Some(feed) = new.first().and_then(|m| self.activity_feed.get(&m.id)).cloned() else { return };

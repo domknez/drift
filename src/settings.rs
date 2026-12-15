@@ -319,6 +319,8 @@ pub struct Prefs {
     pub following: Vec<String>,
     /// Message requests accepted (written in), which Teams leaves marked.
     pub accepted: Vec<String>,
+    /// Chats that notify only when the user is mentioned (their ids).
+    pub mentions_only: Vec<String>,
     /// Words that notify wherever they're written (channels, muted chats), as typed.
     pub keywords: Vec<String>,
     /// The sidebar sections folded away, by key; None for drift's defaults.
@@ -409,6 +411,9 @@ impl Prefs {
             keywords: get("keywords")
                 .map(|v| v.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect())
                 .unwrap_or_default(),
+            mentions_only: get("mentions_only")
+                .map(|v| v.split(',').filter(|s| !s.is_empty()).map(str::to_string).collect())
+                .unwrap_or_default(),
             following: get("following").map(|v| v.split(',').filter(|s| !s.is_empty()).map(str::to_string).collect()).unwrap_or_default(),
             file: None,
         }
@@ -446,7 +451,7 @@ impl Prefs {
         }
     }
 
-    fn values(&self) -> [(&'static str, String); 33] {
+    fn values(&self) -> [(&'static str, String); 34] {
         let flag = |on: bool| if on { "true" } else { "false" }.to_string();
         let clock = |m: u16| format!("{:02}:{:02}", m / 60, m % 60);
         let o = &self.options;
@@ -488,6 +493,7 @@ impl Prefs {
             ("hidden", self.hidden.iter().map(|(id, at)| format!("{id}|{at}")).collect::<Vec<_>>().join(",")),
             ("light_theme", self.light_theme.key().into()),
             ("list_width", self.list_width.map_or(String::new(), |w| w.to_string())),
+            ("mentions_only", self.mentions_only.join(",")),
             ("muted", self.muted.join(",")),
             ("notifications", if self.notifications { "true" } else { "false" }.into()),
             ("recent_emoji", self.recent_emoji.join(",")),
@@ -520,7 +526,7 @@ fn merge(text: &str, changes: &[(&str, String)]) -> String {
 mod tests {
     use super::*;
 
-    const SAVED: &str = "accent=teal\naccepted=19:a_b@unq.gbl.spaces\nauto_update=false\nchannel_posts=false\ncompact=true\nconversation=19:abc@thread.v2\ndark_theme=slate\nemoticons=false\nfolded=meetings,team:19:t@thread.tacv2\nfollowing=19:prs@thread.tacv2\nhidden=19:old@thread.v2|1793000000000\nhidden_tabs=teams,calendar\nkeywords=drift,release train\nlight_theme=cool\nlist_previews=false\nlist_width=360\nmarkdown_hints=false\nmuted=19:x@thread.v2,19:y\nnotification_sound=false\nnotification_text=false\nnotifications=false\npaused_until=1793000000000\nquiet_from=19:30\nquiet_hours=true\nquiet_to=07:00\nquiet_weekends=false\nrecent_emoji=yes,wave;0-weu-d1-abc\nrequests_seen=1793000000000\nsend_with=cmd-enter\nsidebar=rail\ntabs=19:abc@thread.v2,19:x@thread.v2\ntext_size=110\ntheme=light\n";
+    const SAVED: &str = "accent=teal\naccepted=19:a_b@unq.gbl.spaces\nauto_update=false\nchannel_posts=false\ncompact=true\nconversation=19:abc@thread.v2\ndark_theme=slate\nemoticons=false\nfolded=meetings,team:19:t@thread.tacv2\nfollowing=19:prs@thread.tacv2\nhidden=19:old@thread.v2|1793000000000\nhidden_tabs=teams,calendar\nkeywords=drift,release train\nlight_theme=cool\nlist_previews=false\nlist_width=360\nmarkdown_hints=false\nmentions_only=19:loud@thread.v2\nmuted=19:x@thread.v2,19:y\nnotification_sound=false\nnotification_text=false\nnotifications=false\npaused_until=1793000000000\nquiet_from=19:30\nquiet_hours=true\nquiet_to=07:00\nquiet_weekends=false\nrecent_emoji=yes,wave;0-weu-d1-abc\nrequests_seen=1793000000000\nsend_with=cmd-enter\nsidebar=rail\ntabs=19:abc@thread.v2,19:x@thread.v2\ntext_size=110\ntheme=light\n";
 
     #[test]
     fn reads_a_saved_file() {
@@ -531,6 +537,7 @@ mod tests {
         assert_eq!(p.following, ["19:prs@thread.tacv2"]);
         assert_eq!(p.accepted, ["19:a_b@unq.gbl.spaces"]);
         assert_eq!(p.keywords, ["drift", "release train"]);
+        assert_eq!(p.mentions_only, ["19:loud@thread.v2"]);
         assert_eq!((p.light_theme, p.dark_theme, p.accent, p.text_size), (Theme::Cool, Theme::Slate, Accent::Teal, 110));
         assert_eq!(p.list_width, Some(360));
         assert_eq!(p.sidebar, Sidebar::Rail);
