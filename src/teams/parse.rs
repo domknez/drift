@@ -430,6 +430,7 @@ fn card(v: &Value) -> Option<Card> {
         return None;
     }
     let mut found = Found::default();
+    mentions(&v, &mut found.mentions);
     walk(&v, &mut found);
     let mut lines: Vec<(String, bool)> = found.lines.into_iter().map(|(l, strong)| (strip_link(&l, &mut found.link), strong)).collect();
     lines.retain(|(l, _)| !l.is_empty());
@@ -449,6 +450,28 @@ struct Found {
     lines: Vec<(String, bool)>,
     facts: Vec<(String, String)>,
     link: Option<String>,
+    /// The card's mentions (`msteams.entities`): the text standing for each in its
+    /// lines (`<at>…</at>`), and the name of who it is.
+    mentions: Vec<(String, String)>,
+}
+
+fn mentions(v: &Value, out: &mut Vec<(String, String)>) {
+    match v {
+        Value::Object(o) => {
+            if o.get("type").and_then(Value::as_str) == Some("mention")
+                && let Some(text) = o.get("text").and_then(Value::as_str)
+            {
+                let name = o.get("mentioned").and_then(|m| m.get("name")).and_then(Value::as_str).unwrap_or("").trim();
+                // A name that's an id is no better than the text: the UUID is looked up later.
+                let bare = text.trim_start_matches("<at>").trim_end_matches("</at>");
+                let name = if name.is_empty() || !text::uuids(name).is_empty() { bare } else { name };
+                out.push((text.to_string(), name.to_string()));
+            }
+            o.values().for_each(|c| mentions(c, out));
+        }
+        Value::Array(a) => a.iter().for_each(|c| mentions(c, out)),
+        _ => {}
+    }
 }
 
 fn walk(v: &Value, found: &mut Found) {
@@ -461,8 +484,14 @@ fn walk(v: &Value, found: &mut Found) {
             }
             if matches!(kind, "TextBlock" | "TextRun") {
                 if let Some(t) = text("text") {
+                    let mut t = t.to_string();
+                    for (stands, name) in &found.mentions {
+                        t = t.replace(stands.as_str(), name);
+                    }
+                    // A mention without its entity: its text, without the tags.
+                    let t = t.replace("<at>", "").replace("</at>", "");
                     let strong = text("weight") == Some("bolder") || matches!(text("size"), Some("medium" | "large" | "extraLarge"));
-                    found.lines.push((time::card_functions(&text::flatten_keeping_links(&text::from_html(t))), strong));
+                    found.lines.push((time::card_functions(&text::flatten_keeping_links(&text::from_html(&t))), strong));
                 }
             } else if let (Some(t), Some(value)) = (text("title"), text("value")) {
                 found.facts.push((t.to_string(), time::card_functions(value)));
@@ -954,6 +983,29 @@ mod tests {
         assert_eq!(card.detail, "10500: manual trigger sends the picked rule again");
         assert_eq!(card.facts, [("Target branch".to_string(), "main".to_string())]);
         assert_eq!(card.link.as_deref(), Some("https://example.com/pr/10500"));
+    }
+
+    #[test]
+    fn names_who_a_card_mentions() {
+        let uuid = "11c3402f-4e2c-4f65-9116-d7dfbc92f22f";
+        let card = |entities: serde_json::Value| {
+            let cards = json!([{"content": {"type": "AdaptiveCard", "body": [
+                {"type": "TextBlock", "weight": "bolder", "text": "Psssst!"},
+                {"type": "TextBlock", "text": format!("Today, we are celebrating <at>{uuid}</at>'s birthday!")}],
+                "msteams": {"entities": entities}}}]);
+            let v = json!({"messages": [{"id": "1", "messagetype": "RichText/Html", "content": "", "originalarrivaltime": "2026-10-30T10:42:00Z",
+                "imdisplayname": "Billy", "properties": {"cards": cards.to_string()}}]});
+            messages(&v, ME).remove(0).card.unwrap()
+        };
+        let named =
+            card(json!([{"type": "mention", "text": format!("<at>{uuid}</at>"), "mentioned": {"id": uuid, "name": "Mario Rossi"}}]));
+        assert_eq!(named.detail, "Today, we are celebrating Mario Rossi's birthday!");
+        // No name: the UUID stays, to be looked up.
+        let mut bare = card(json!([]));
+        assert_eq!(bare.detail, format!("Today, we are celebrating {uuid}'s birthday!"));
+        assert_eq!(bare.unnamed(), [format!("8:orgid:{uuid}")]);
+        bare.name(&std::collections::HashMap::from([(format!("8:orgid:{uuid}"), "Mario Rossi".to_string())]));
+        assert_eq!(bare.detail, "Today, we are celebrating Mario Rossi's birthday!");
     }
 
     #[test]

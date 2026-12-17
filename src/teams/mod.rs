@@ -362,14 +362,23 @@ impl Teams {
     }
 
     /// Name the people events name only by id (someone added to a meeting's chat
-    /// isn't among those it knows).
+    /// isn't among those it knows), and those cards name by their UUID.
     fn name_events(&self, messages: &mut [Message]) {
-        let ids: Vec<String> = messages.iter().filter_map(|m| m.event.as_ref()).flat_map(|e| e.ids()).cloned().collect();
+        let ids: Vec<String> = messages
+            .iter()
+            .filter_map(|m| m.event.as_ref())
+            .flat_map(|e| e.ids())
+            .cloned()
+            .chain(messages.iter().filter_map(|m| m.card.as_ref()).flat_map(crate::model::Card::unnamed))
+            .collect();
         if ids.is_empty() {
             return;
         }
         let names = self.names_of(&ids);
         for m in messages.iter_mut() {
+            if let Some(card) = &mut m.card {
+                card.name(&names);
+            }
             if let Some(event) = &mut m.event {
                 event.name(&names);
             }

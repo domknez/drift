@@ -48,6 +48,33 @@ pub enum Block {
 
 /// Whether a link from a message may be opened: web and mail addresses only (not
 /// `file:`, `javascript:`, or an app's own scheme someone put in a message).
+/// The UUIDs (`8-4-4-4-12` hex digits) written in `text`, in order.
+pub fn uuids(text: &str) -> Vec<String> {
+    const GROUPS: [usize; 5] = [8, 4, 4, 4, 12];
+    let b = text.as_bytes();
+    let hex = |i: usize| b.get(i).is_some_and(u8::is_ascii_hexdigit);
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 36 <= b.len() {
+        let starts = i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'-');
+        let mut at = i;
+        let fits = starts
+            && GROUPS.iter().enumerate().all(|(n, &len)| {
+                let ok = (at..at + len).all(hex) && (n == 4 || b.get(at + len) == Some(&b'-'));
+                at += len + 1;
+                ok
+            })
+            && !b.get(i + 36).is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'-');
+        if fits {
+            out.push(text[i..i + 36].to_string());
+            i += 36;
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
 pub fn safe_link(url: &str) -> bool {
     let lower = url.trim_start().to_ascii_lowercase();
     ["https://", "http://", "mailto:"].iter().any(|s| lower.starts_with(s))
@@ -664,6 +691,15 @@ pub fn decode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_uuids() {
+        let u = "c5890513-db4d-41dc-8f1f-9509825d9d07";
+        assert_eq!(uuids(&format!("celebrating {u}'s birthday")), [u]);
+        assert_eq!(uuids(&format!("{u},{u}")).len(), 2);
+        assert!(uuids(&format!("x{u}")).is_empty() && uuids(&format!("{u}0")).is_empty());
+        assert!(uuids("no 1234-5678 here").is_empty());
+    }
 
     fn texts(blocks: &[Block]) -> Vec<Vec<&str>> {
         blocks

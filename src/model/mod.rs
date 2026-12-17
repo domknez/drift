@@ -225,6 +225,43 @@ pub struct Card {
     pub facts: Vec<(String, String)>,
 }
 
+impl Card {
+    /// The ids (`8:orgid:…`) of people the card names only by their id: a bot writes
+    /// whose birthday it is as the person's UUID.
+    pub fn unnamed(&self) -> Vec<String> {
+        let mut ids: Vec<String> = Vec::new();
+        for text in self.texts() {
+            for uuid in text::uuids(text) {
+                let id = format!("8:orgid:{uuid}");
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+        }
+        ids
+    }
+
+    /// Put the names in `names` (by `8:orgid:…` id) in place of the UUIDs it names people by.
+    pub fn name(&mut self, names: &std::collections::HashMap<String, String>) {
+        let swap = |text: &mut String| {
+            for uuid in text::uuids(text) {
+                if let Some(name) = names.get(&format!("8:orgid:{uuid}")).filter(|n| !n.trim().is_empty()) {
+                    *text = text.replace(&uuid, name);
+                }
+            }
+        };
+        swap(&mut self.title);
+        swap(&mut self.detail);
+        for (_, value) in &mut self.facts {
+            swap(value);
+        }
+    }
+
+    fn texts(&self) -> impl Iterator<Item = &String> {
+        [&self.title, &self.detail].into_iter().chain(self.facts.iter().map(|(_, v)| v))
+    }
+}
+
 /// A file put where Teams keeps a conversation's files (the sender's OneDrive for
 /// a chat, the team's SharePoint for a channel), to go with a message.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
