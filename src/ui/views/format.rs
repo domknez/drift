@@ -318,6 +318,50 @@ fn gap(ui: &mut Ui) {
     ui.painter().vline(r.center().x, r.center().y - 8.0..=r.center().y + 8.0, egui::Stroke::new(1.0, p.line));
 }
 
+/// A labelled one-line field in a box of its own, lit while it's being typed in.
+fn field(ui: &mut Ui, label: &str, value: &mut String, hint: &str) -> egui::Response {
+    let p = colors();
+    ui.label(egui::RichText::new(label).font(ty::small_strong()).color(p.dim));
+    let id = ui.next_auto_id();
+    let focused = ui.memory(|m| m.has_focus(id));
+    egui::Frame::new()
+        .fill(p.surface)
+        .stroke(egui::Stroke::new(1.0, if focused { p.accent } else { p.border }))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(egui::Margin::symmetric(10, 7))
+        .show(ui, |ui| {
+            ui.add(
+                egui::TextEdit::singleline(value)
+                    .id(id)
+                    .hint_text(egui::RichText::new(hint).color(p.faint))
+                    .frame(egui::Frame::NONE)
+                    .margin(egui::Margin::ZERO)
+                    .desired_width(f32::INFINITY)
+                    .font(ty::small())
+                    .text_color(p.text),
+            )
+        })
+        .inner
+}
+
+/// A button as a pill: filled with the accent when it's the one to press.
+fn pill(ui: &mut Ui, text: &str, enabled: bool, primary: bool) -> egui::Response {
+    let p = colors();
+    let galley = ui.painter().layout_no_wrap(text.to_string(), ty::small_strong(), p.text);
+    let size = vec2(galley.size().x + 28.0, 30.0);
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let (rect, response) = ui.allocate_exact_size(size, sense);
+    widgets::control(ui, &response, egui::Role::Button, text);
+    let (fill, color) = match (primary, enabled) {
+        (true, true) => (if response.hovered() { p.accent } else { p.accent_fill }, p.on_accent),
+        (true, false) => (p.border, p.faint),
+        (false, _) => (if response.hovered() { p.hover } else { p.surface }, p.text),
+    };
+    ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, text, ty::small_strong(), color);
+    if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response }
+}
+
 /// The bar in `rect`, for the box `id` whose text is `draft`.
 pub fn bar(ui: &mut Ui, rect: Rect, id: egui::Id, draft: &mut String) {
     let p = colors();
@@ -390,27 +434,54 @@ pub fn bar(ui: &mut Ui, rect: Rect, id: egui::Id, draft: &mut String) {
         ctx.data_mut(|d| d.insert_temp(form_id, form));
     }
     let mut done = None;
-    egui::Popup::menu(&link).align(egui::RectAlign::TOP_START).gap(8.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(
+    let frame = egui::Frame::new()
+        .fill(p.panel)
+        .stroke(egui::Stroke::new(1.0, p.line))
+        .corner_radius(CornerRadius::same(12))
+        .inner_margin(egui::Margin::same(14))
+        .shadow(ui.style().visuals.popup_shadow);
+    let mut popup = egui::Popup::menu(&link);
+    // DRIFT_DEMO_LINK: the link's form open. (Only then: setting it replaces the click that opens it.)
+    if std::env::var_os("DRIFT_DEMO_LINK").is_some() {
+        popup = popup.open_memory(egui::SetOpenCommand::Bool(true));
+        if !ctx.data(|d| d.get_temp::<LinkForm>(form_id).is_some()) {
+            ctx.data_mut(|d| d.insert_temp(form_id, LinkForm { label: "the docs".into(), fresh: true, ..Default::default() }));
+        }
+    }
+    popup.align(egui::RectAlign::TOP_START).gap(8.0).frame(frame).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(
         |ui| {
             let mut form: LinkForm = ctx.data(|d| d.get_temp(form_id)).unwrap_or_default();
             ui.set_width(300.0);
-            ui.spacing_mut().item_spacing.y = 6.0;
-            let field = |ui: &mut Ui, label: &str, value: &mut String, hint: &str| {
-                ui.label(egui::RichText::new(label).font(ty::small_strong()).color(p.dim));
-                ui.add(egui::TextEdit::singleline(value).hint_text(hint).desired_width(f32::INFINITY).font(ty::small()))
-            };
-            field(ui, "Text", &mut form.label, "What it reads (the address if empty)");
+            ui.spacing_mut().item_spacing.y = 4.0;
+            ui.label(egui::RichText::new("Insert a link").font(ty::body_strong()).color(p.text));
+            ui.add_space(6.0);
+            let text = field(ui, "Text", &mut form.label, "What it reads (the address if empty)");
+            ui.add_space(6.0);
             let address = field(ui, "Address", &mut form.url, "https://");
+            // The one still empty (the address, when neither is filled) takes the keys, asked
+            // until it has them: the composer may have them for the frame the form opens.
             if form.fresh {
-                form.fresh = false;
-                address.request_focus();
+                let to = if form.url.is_empty() { &address } else { &text };
+                if to.has_focus() {
+                    form.fresh = false;
+                } else {
+                    to.request_focus();
+                    ui.ctx().request_repaint();
+                }
             }
             let ready = !form.url.trim().is_empty();
-            let entered = address.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            ui.add_space(2.0);
-            let insert = ui.add_enabled(ready, egui::Button::new(egui::RichText::new("Insert link").font(ty::small_strong())));
+            let entered = (address.lost_focus() || text.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            ui.add_space(10.0);
+            let (insert, cancel) = ui
+                .with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    (pill(ui, "Insert", ready, true), pill(ui, "Cancel", true, false))
+                })
+                .inner;
             if ready && (insert.clicked() || entered) {
                 done = Some(form.clone());
+                ui.close();
+            } else if cancel.clicked() {
                 ui.close();
             }
             ctx.data_mut(|d| d.insert_temp(form_id, form));
