@@ -21,6 +21,12 @@ const TEXT_PAD: f32 = 14.0;
 /// Room above the box, and below it (for the formatting hint).
 const ABOVE: f32 = 8.0;
 const BELOW: f32 = 22.0;
+/// Under text of more than one line, the row the tools and the send button move to.
+const TOOLS_ROW: f32 = 56.0;
+/// The tools left of the send button: formatting, attach, emoji, mention.
+const TOOLS: [Icon; 4] = [Icon::Format, Icon::Clip, Icon::Smile, Icon::At];
+/// How tall the composer is with nothing in it (for one that stands for it).
+pub const IDLE_COMPOSER: f32 = ABOVE + BOX_LOW + BELOW;
 /// The "replying to" / "editing" line above the composer.
 const BANNER: f32 = 44.0;
 /// The height of the row of files waiting to go: a card (46) and the gap above it.
@@ -139,7 +145,37 @@ pub fn composer_height(ws: &Workspace, reply: bool) -> f32 {
 
 /// The box's height for the text typed (as tall as it was last drawn).
 fn box_height(ws: &Workspace, reply: bool) -> f32 {
-    (ws.composer_text[usize::from(reply)] + 2.0 * TEXT_PAD).clamp(BOX_LOW, BOX_HIGH)
+    let text = ws.composer_text[usize::from(reply)];
+    if ws.composer_wide[usize::from(reply)] {
+        (text.min(BOX_HIGH - 2.0 * TEXT_PAD) + TEXT_PAD + TOOLS_ROW).max(BOX_LOW)
+    } else {
+        (text + 2.0 * TEXT_PAD).clamp(BOX_LOW, BOX_HIGH)
+    }
+}
+
+/// The empty box, its tools and send button where the composer has them, in `rect`
+/// (as tall as [`IDLE_COMPOSER`]), with `hint` in it: for a conversation that isn't
+/// the one written in (beside it), standing for its composer.
+pub fn idle_composer(ui: &Ui, rect: Rect, hint: &str) {
+    let p = colors();
+    let inner = Rect::from_min_max(
+        pos2(rect.left() + metrics::PAGE_PAD, rect.bottom() - BELOW - BOX_LOW),
+        pos2(rect.right() - metrics::PAGE_PAD, rect.bottom() - BELOW),
+    );
+    let painter = ui.painter();
+    painter.rect_filled(inner, CornerRadius::same(16), p.surface);
+    let send = Rect::from_min_size(pos2(inner.right() - 8.0 - 40.0, inner.bottom() - 8.0 - 40.0), vec2(40.0, 40.0));
+    painter.rect_filled(send, CornerRadius::same(12), p.border);
+    icons::paint(painter, Rect::from_center_size(send.center(), vec2(17.0, 17.0)), Icon::Send, p.on_accent);
+    let left = send.left() - 6.0 - TOOLS.len() as f32 * 32.0;
+    for (i, icon) in TOOLS.into_iter().enumerate() {
+        let at = pos2(left + 15.0 + i as f32 * 32.0, send.center().y);
+        icons::paint(painter, Rect::from_center_size(at, vec2(17.0, 17.0)), icon, p.dim);
+    }
+    let text = Rect::from_min_max(pos2(inner.left() + 16.0, inner.top()), pos2(left - 18.0, inner.bottom()));
+    let galley = painter.layout_no_wrap(hint.to_string(), ty::body(), p.faint);
+    let at = pos2(text.left(), inner.center().y - galley.size().y / 2.0);
+    painter.with_clip_rect(text).galley(at, galley, p.faint);
 }
 
 pub fn show(ui: &mut Ui, ws: &mut Workspace) {
@@ -1814,13 +1850,26 @@ pub fn composer(ui: &mut Ui, ws: &mut Workspace, rect: Rect, hint: &str, reply: 
     let sending = ws.sending();
     // The send button and the tools sit at the bottom of the box as it grows.
     let send_rect = Rect::from_min_size(pos2(inner.right() - 8.0 - 40.0, inner.bottom() - 8.0 - 40.0), vec2(40.0, 40.0));
-    let tools_w = 4.0 * 32.0;
-    // The text, centred while it's one line, then filling the box less its padding.
+    let tools_w = TOOLS.len() as f32 * 32.0;
+    // One line: the text beside the tools, centred, clear of them by more than an
+    // emoji's picture spills past its glyph. More: the whole width, the tools under it.
+    let beside_tools = send_rect.left() - tools_w - 18.0 - (inner.left() + 16.0);
+    let wide = {
+        let mut job = typed(ws.draft(reply));
+        job.wrap.max_width = beside_tools - EMOJI_SPILL;
+        ui.fonts_mut(|f| f.layout_job(job)).rows.len() > 1
+    };
+    if wide != ws.composer_wide[usize::from(reply)] {
+        ws.composer_wide[usize::from(reply)] = wide;
+        ui.ctx().request_discard("the composer's text went over a line, or back");
+    }
     let text_h = ws.composer_text[usize::from(reply)];
-    let text_top = (inner.center().y - text_h / 2.0).max(inner.top() + TEXT_PAD);
-    // Clear of the tools by more than an emoji's picture spills past its glyph.
-    let text_rect =
-        Rect::from_min_max(pos2(inner.left() + 16.0, text_top), pos2(send_rect.left() - tools_w - 18.0, inner.bottom() - TEXT_PAD));
+    let text_rect = if wide {
+        Rect::from_min_max(pos2(inner.left() + 16.0, inner.top() + TEXT_PAD), pos2(inner.right() - 12.0, inner.bottom() - TOOLS_ROW))
+    } else {
+        let text_top = (inner.center().y - text_h / 2.0).max(inner.top() + TEXT_PAD);
+        Rect::from_min_max(pos2(inner.left() + 16.0, text_top), pos2(inner.left() + 16.0 + beside_tools, inner.bottom() - TEXT_PAD))
+    };
 
     // Keys the box shouldn't see: ↑ to edit, Esc to cancel, Tab/Enter to pick a person.
     let id = composer_id(reply);

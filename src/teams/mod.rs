@@ -1283,7 +1283,20 @@ pub fn emoji(key: &str) -> Result<Vec<u8>> {
     }
     let url =
         format!("https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/{base}/default/50_f.png");
-    http::fetch(&url, &[])
+    Ok(gunzipped(http::fetch(&url, &[])?))
+}
+
+/// The CDN sends some emoji (`laugh`, …) gzipped whether asked to or not: those unpacked.
+fn gunzipped(bytes: Vec<u8>) -> Vec<u8> {
+    use std::io::Read;
+    if !bytes.starts_with(&[0x1f, 0x8b]) {
+        return bytes;
+    }
+    let mut out = Vec::new();
+    match flate2::read::GzDecoder::new(bytes.as_slice()).take(8 << 20).read_to_end(&mut out) {
+        Ok(_) => out,
+        Err(_) => bytes,
+    }
 }
 
 /// A fresh 19-digit client message id (the service dedups and echoes it back).
@@ -1410,6 +1423,16 @@ fn is_ams(url: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn unpacks_gzipped_emoji() {
+        use std::io::Write;
+        let png = b"\x89PNG\r\n\x1a\nrest".to_vec();
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        gz.write_all(&png).unwrap();
+        assert_eq!(super::gunzipped(gz.finish().unwrap()), png);
+        assert_eq!(super::gunzipped(png.clone()), png);
+    }
+
     #[test]
     fn shows_pictures_at_their_full_size() {
         let small = "https://us-api.asm.skype.com/v1/objects/0-wus-d1-abc/views/imgo";

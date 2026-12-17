@@ -7,10 +7,10 @@ use crate::model::Kind;
 use crate::ui::style::icons::{self, Icon};
 use crate::ui::style::{colors, metrics, typography as ty};
 use crate::ui::workspace::Workspace;
-use eframe::egui::{self, Align, Align2, CornerRadius, Frame, Layout, Margin, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
+use eframe::egui::{self, Align, CornerRadius, Frame, Layout, Margin, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 
-/// The box at the bottom standing for the composer.
-const COMPOSER: f32 = 64.0;
+/// The box at the bottom standing for the composer, as tall as an empty one.
+const COMPOSER: f32 = conversation::IDLE_COMPOSER;
 
 pub fn show(ui: &mut Ui, ws: &mut Workspace) {
     let p = colors();
@@ -102,8 +102,6 @@ pub fn show(ui: &mut Ui, ws: &mut Workspace) {
     }
 
     // In place of the composer: a box that brings the conversation to the front to write in.
-    let box_rect = Rect::from_min_max(pos2(full.left(), bottom), full.max).shrink2(vec2(metrics::PAGE_PAD, 12.0));
-    ui.painter().rect_filled(box_rect, CornerRadius::same(14), p.surface);
     let hint = if title.is_empty() {
         "Click to write here".to_string()
     } else if channel {
@@ -111,7 +109,7 @@ pub fn show(ui: &mut Ui, ws: &mut Workspace) {
     } else {
         format!("Message {title}")
     };
-    ui.painter().text(pos2(box_rect.left() + 16.0, box_rect.center().y), Align2::LEFT_CENTER, hint, ty::body(), p.faint);
+    conversation::idle_composer(ui, Rect::from_min_max(pos2(full.left(), bottom), full.max), &hint);
 
     // Over everything but the close button: a click brings it to the front.
     let close = Rect::from_min_size(pos2(header.right() - metrics::PAGE_PAD - 34.0, header.center().y - 17.0), vec2(34.0, 34.0));

@@ -283,6 +283,8 @@ pub struct Workspace {
     pub recent_emoji: Option<Vec<String>>,
     /// The height of the text in the composer and in the thread's (as last drawn).
     pub composer_text: [f32; 2],
+    /// The composer's text is over a line: it takes the box's width, the tools under it.
+    pub composer_wide: [bool; 2],
     /// The picture shown over the window.
     pub viewing: Option<Viewing>,
     /// A chat being started (the New chat panel).
@@ -580,6 +582,7 @@ impl Workspace {
             accepted: None,
             hidden: None,
             composer_text: [20.0; 2],
+            composer_wide: [false; 2],
             viewing: None,
             new_chat: NewChat::default(),
             started_here: Vec::new(),
