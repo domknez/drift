@@ -209,6 +209,7 @@ pub fn show(ui: &mut Ui, ws: &mut Workspace) {
             let mut view = View {
                 me: &me,
                 read_by: &read_by,
+                seen_pending: read_by.is_empty() && matches!(kind, Some(Kind::Chat | Kind::Meeting)),
                 channel: is_channel,
                 meeting: kind == Some(Kind::Meeting),
                 open: open_thread.as_deref(),
@@ -816,6 +817,9 @@ pub struct View<'a> {
     pub me: &'a str,
     /// In a chat, up to which message each other member has read (for "Seen").
     pub read_by: &'a [(String, i64)],
+    /// In a chat, who has read how far isn't known yet: the "Seen" line's room is kept
+    /// under the newest of the user's messages, so nothing moves when it comes.
+    pub seen_pending: bool,
     pub channel: bool,
     /// A meeting's chat (it's "named", as the meeting).
     pub meeting: bool,
@@ -954,7 +958,7 @@ pub fn list(ui: &mut Ui, pictures: &mut Pictures, messages: &[Message], view: &m
         }
         if m.sending {
             sending(ui);
-        } else if newest_mine.as_deref() == Some(m.id.as_str()) && !view.read_by.is_empty() {
+        } else if newest_mine.as_deref() == Some(m.id.as_str()) && (!view.read_by.is_empty() || view.seen_pending) {
             seen(ui, m, view);
         }
     }
@@ -1489,9 +1493,16 @@ fn sending(ui: &mut Ui) {
 
 fn seen(ui: &mut Ui, m: &Message, view: &View) {
     let p = colors();
-    let Some((read, unread)) = readers(m, view) else { return };
+    let (read, unread) = match readers(m, view) {
+        Some(found) => found,
+        // Not known yet: the line's room, unseen.
+        None if view.seen_pending && m.author.id == view.me => (Vec::new(), Vec::new()),
+        None => return,
+    };
+    let pending = view.read_by.is_empty();
     let (readers, total) = (read.len(), read.len() + unread.len());
     let (icon, label, color) = match (readers, total) {
+        _ if pending => (Icon::Check, "Sent".to_string(), egui::Color32::TRANSPARENT),
         (0, _) => (Icon::Check, "Sent".to_string(), p.faint),
         (_, 1) => (Icon::Seen, "Seen".to_string(), p.accent),
         (r, t) if r == t => (Icon::Seen, "Seen by everyone".to_string(), p.accent),
@@ -1506,7 +1517,7 @@ fn seen(ui: &mut Ui, m: &Message, view: &View) {
         label.rect.union(icon.rect)
     });
     // Who, on hover.
-    if total > 1 {
+    if total > 1 && !pending {
         ui.interact(row.inner, ui.scope_id().with(("seen", &m.id)), Sense::hover()).on_hover_text(readers_text(&read, &unread));
     }
 }

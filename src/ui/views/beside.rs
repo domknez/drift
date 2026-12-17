@@ -64,6 +64,7 @@ pub fn show(ui: &mut Ui, ws: &mut Workspace) {
             let mut view = conversation::View {
                 me: &me,
                 read_by: &[],
+                seen_pending: false,
                 channel,
                 meeting: conversation.as_ref().is_some_and(|c| c.kind == Kind::Meeting),
                 open: None,
