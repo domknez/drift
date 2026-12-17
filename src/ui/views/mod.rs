@@ -5,6 +5,7 @@ pub mod beside;
 mod call;
 pub mod conversation;
 pub mod emoji_picker;
+pub mod format;
 pub mod list;
 pub mod profile;
 mod rail;

@@ -43,8 +43,10 @@ a fraction of the memory the official app keeps busy doing nothing.
   yours (or take it back), or react with any emoji (☺ in the bar over a message).
   Reactions and emoji are Teams' own, in colour
 - **Write like in Teams:** Markdown (`**bold**`, `*italic*`, `~~strike~~`, `` `code` ``,
-  code blocks, lists, `>` quotes, links), `@` to mention a colleague, ↑ in an empty box
-  to edit your last message, Esc to cancel a quote or an edit
+  code blocks, lists, `>` quotes, links), or the formatting bar (the A by the box) to
+  put it around what's selected, with a link's text and address asked for; ⌘B, ⌘I, ⌘⇧X
+  while typing. `@` to mention a colleague, ↑ in an empty box to edit your last
+  message, Esc to cancel a quote or an edit
 - **Search:** typing in the search field narrows the list to names, and after a moment
   finds messages too (in all your chats and channels, as Teams' search does), with
   what you typed marked; a click opens that message. ⌘K jumps to it

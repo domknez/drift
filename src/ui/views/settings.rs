@@ -396,6 +396,9 @@ fn composer(ui: &mut Ui, ctx: &egui::Context, o: Options) -> Option<Request> {
     if switch_row(ui, "Formatting hints", "The Markdown it takes, under the box", o.markdown_hints) {
         to.markdown_hints = !o.markdown_hints;
     }
+    if switch_row(ui, "Formatting bar", "Bold, a link, a quote and more, over the box", o.format_bar) {
+        to.format_bar = !o.format_bar;
+    }
     if switch_row(ui, "Emoticons to emoji", ":) and the like become emoji", o.emoticons) {
         to.emoticons = !o.emoticons;
     }

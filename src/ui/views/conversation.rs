@@ -7,7 +7,7 @@ use crate::model::{Conversation, Directory, Kind, Message, Picture, markdown, te
 use crate::ui::pictures::Pictures;
 use crate::ui::style::icons::{self, Icon};
 use crate::ui::style::{colors, metrics, typography as ty};
-use crate::ui::views::emoji_picker;
+use crate::ui::views::{emoji_picker, format};
 use crate::ui::widgets;
 use crate::ui::workspace::{Side, Workspace};
 use eframe::egui::{self, Align, CornerRadius, Frame, Layout, Margin, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
@@ -129,11 +129,12 @@ pub(super) fn focus_composer(ui: &Ui, reply: bool) {
 }
 
 /// The composer's height: its box grows with the text typed, and it's taller with a
-/// "replying to" or "editing" line, or pictures, on top.
+/// "replying to" or "editing" line, pictures or the formatting bar on top.
 pub fn composer_height(ws: &Workspace, reply: bool) -> f32 {
     let banner = ws.quoting.as_ref().is_some_and(|(r, _)| *r == reply) || ws.editing.as_ref().is_some_and(|(r, _)| *r == reply);
     let pictures = ws.attachments.iter().any(|(r, _)| *r == reply);
-    ABOVE + box_height(ws, reply) + BELOW + if banner { BANNER } else { 0.0 } + if pictures { CHIPS } else { 0.0 }
+    let bar = if ws.options.format_bar { format::BAR } else { 0.0 };
+    ABOVE + box_height(ws, reply) + BELOW + bar + if banner { BANNER } else { 0.0 } + if pictures { CHIPS } else { 0.0 }
 }
 
 /// The box's height for the text typed (as tall as it was last drawn).
@@ -1784,6 +1785,16 @@ pub fn composer(ui: &mut Ui, ws: &mut Workspace, rect: Rect, hint: &str, reply: 
         rect.min.y += CHIPS;
     }
 
+    // The formatting bar, right above the box.
+    if ws.options.format_bar {
+        let line = Rect::from_min_max(
+            pos2(rect.left() + metrics::PAGE_PAD + 6.0, rect.top() + 6.0),
+            pos2(rect.right() - metrics::PAGE_PAD, rect.top() + format::BAR),
+        );
+        format::bar(ui, line, composer_id(reply), ws.draft_mut(reply));
+        rect.min.y += format::BAR;
+    }
+
     let inner = Rect::from_min_max(
         pos2(rect.left() + metrics::PAGE_PAD, rect.bottom() - BELOW - box_height(ws, reply)),
         pos2(rect.right() - metrics::PAGE_PAD, rect.bottom() - BELOW),
@@ -1792,7 +1803,7 @@ pub fn composer(ui: &mut Ui, ws: &mut Workspace, rect: Rect, hint: &str, reply: 
     let sending = ws.sending();
     // The send button and the tools sit at the bottom of the box as it grows.
     let send_rect = Rect::from_min_size(pos2(inner.right() - 8.0 - 40.0, inner.bottom() - 8.0 - 40.0), vec2(40.0, 40.0));
-    let tools_w = 3.0 * 32.0;
+    let tools_w = 4.0 * 32.0;
     // The text, centred while it's one line, then filling the box less its padding.
     let text_h = ws.composer_text[usize::from(reply)];
     let text_top = (inner.center().y - text_h / 2.0).max(inner.top() + TEXT_PAD);
@@ -1820,6 +1831,9 @@ pub fn composer(ui: &mut Ui, ws: &mut Workspace, rect: Rect, hint: &str, reply: 
             ws.cancel_compose(reply);
         }
         paste(ui, ws, reply);
+        if format::keys(ui, id, ws.draft_mut(reply)) && !reply {
+            ws.typed();
+        }
         // A list of people or emoji is up: ↑ ↓ go through it, Tab or Enter picks.
         let shown = people.as_ref().map_or(0, Vec::len).max(emoji_found.as_ref().map_or(0, Vec::len));
         if shown > 0 {
@@ -2040,6 +2054,13 @@ pub fn composer(ui: &mut Ui, ws: &mut Workspace, rect: Rect, hint: &str, reply: 
         Rect::from_min_max(pos2(send_rect.left() - tools_w - 6.0, send_rect.top()), pos2(send_rect.left() - 6.0, send_rect.bottom()));
     let mut row = ui.new_child(egui::UiBuilder::new().max_rect(tools).layout(Layout::left_to_right(Align::Center)));
     row.spacing_mut().item_spacing.x = 2.0;
+    let shown = ws.options.format_bar;
+    let hint = if shown { "Hide formatting" } else { "Formatting" };
+    if widgets::toggle_icon_button(&mut row, Icon::Format, hint, shown).clicked() {
+        ws.options.format_bar = !shown;
+        ui.ctx().request_discard("the formatting bar came or went");
+        response.request_focus();
+    }
     if widgets::icon_button(&mut row, Icon::Clip, "Attach files (or drop them on the window)").clicked()
         && let Some(files) = rfd::FileDialog::new().set_title("Attach files").pick_files()
     {

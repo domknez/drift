@@ -171,6 +171,25 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, hint: &str) -> Response {
     response.on_hover_text(hint)
 }
 
+/// An icon button that stays lit while what it turns on is on.
+pub fn toggle_icon_button(ui: &mut Ui, icon: Icon, hint: &str, on: bool) -> Response {
+    let p = colors();
+    let (rect, response) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::click());
+    control(ui, &response, egui::Role::Button, hint);
+    if on || response.hovered() {
+        ui.painter().rect_filled(rect, CornerRadius::same(metrics::RADIUS), if on { p.selected } else { p.hover });
+    }
+    let color = if on {
+        p.accent
+    } else if response.hovered() {
+        p.text
+    } else {
+        p.dim
+    };
+    icons::paint(ui.painter(), Rect::from_center_size(rect.center(), vec2(17.0, 17.0)), icon, color);
+    response.on_hover_text(hint)
+}
+
 /// Found text: an amber mark with dark text, legible in both themes.
 const MARK: Color32 = Color32::from_rgb(0xff, 0xd2, 0x5e);
 const MARK_TEXT: Color32 = Color32::from_rgb(0x1d, 0x1b, 0x19);

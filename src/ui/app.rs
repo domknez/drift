@@ -455,7 +455,13 @@ impl eframe::App for App {
                 let sidebar_before = workspace.sidebar;
                 let recent_before = workspace.recent_emoji.clone();
                 let hidden_before = workspace.hidden.clone();
+                let options_before = workspace.options;
                 request = views::workspace(ui, workspace, self.prefs.look(), &self.updates);
+                // An option changed where it's used (the formatting bar, from the composer).
+                if workspace.options != options_before {
+                    let options = workspace.options;
+                    self.prefs.update(|p| p.options = options);
+                }
                 // Links to a chat, a channel or a message open here, wherever they were
                 // clicked; the rest go to the browser.
                 let links: Vec<crate::teams::InApp> = ctx.output_mut(|o| {

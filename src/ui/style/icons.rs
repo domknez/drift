@@ -63,6 +63,16 @@ pub enum Icon {
     Compose,
     /// A window with a panel down its left: the list beside the conversation.
     Sidebar,
+    /// An underlined A: the formatting bar.
+    Format,
+    /// Two links of a chain: a link.
+    Link,
+    /// A bar beside lines: a quote.
+    Quote,
+    /// Dots before lines: a bulleted list.
+    Bullets,
+    /// Numbers before lines: a numbered list.
+    Numbers,
 }
 
 /// Paint `icon` into the square `rect`.
@@ -225,6 +235,43 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
         Icon::Sidebar => {
             line(&[(5.5, 4.5), (18.5, 4.5), (20.0, 6.0), (20.0, 18.0), (18.5, 19.5), (5.5, 19.5), (4.0, 18.0), (4.0, 6.0), (5.5, 4.5)]);
             line(&[(9.5, 4.5), (9.5, 19.5)]);
+        }
+        Icon::Format => {
+            line(&[(6.0, 17.0), (12.0, 3.5), (18.0, 17.0)]);
+            line(&[(8.2, 12.0), (15.8, 12.0)]);
+            line(&[(4.0, 21.0), (20.0, 21.0)]);
+        }
+        Icon::Link => {
+            // Two capsules on the diagonal, joined.
+            let capsule = |(x1, y1): (f32, f32), (x2, y2): (f32, f32), r: f32| {
+                let (a, b) = (at(x1, y1), at(x2, y2));
+                let angle = (b.y - a.y).atan2(b.x - a.x);
+                let mut points = arc_points(a, r * s, angle + PI / 2.0, angle + 1.5 * PI);
+                points.extend(arc_points(b, r * s, angle - PI / 2.0, angle + PI / 2.0));
+                points.push(points[0]);
+                painter.add(Shape::line(points, stroke));
+            };
+            capsule((6.0, 18.0), (10.0, 14.0), 3.4);
+            capsule((14.0, 10.0), (18.0, 6.0), 3.4);
+            line(&[(9.5, 14.5), (14.5, 9.5)]);
+        }
+        Icon::Quote => {
+            line(&[(5.0, 5.0), (5.0, 19.0)]);
+            line(&[(9.5, 7.0), (19.5, 7.0)]);
+            line(&[(9.5, 12.0), (19.5, 12.0)]);
+            line(&[(9.5, 17.0), (15.5, 17.0)]);
+        }
+        Icon::Bullets => {
+            for y in [6.0, 12.0, 18.0] {
+                painter.circle_filled(at(5.0, y), 1.5 * s, color);
+                line(&[(9.5, y), (20.0, y)]);
+            }
+        }
+        Icon::Numbers => {
+            for (y, n) in [(6.0, "1"), (12.0, "2"), (18.0, "3")] {
+                painter.text(at(5.0, y), eframe::egui::Align2::CENTER_CENTER, n, eframe::egui::FontId::proportional(7.0 * s), color);
+                line(&[(9.5, y), (20.0, y)]);
+            }
         }
         Icon::Compose => {
             line(&[(11.0, 4.5), (5.5, 4.5), (4.5, 5.5), (4.5, 18.5), (5.5, 19.5), (18.5, 19.5), (19.5, 18.5), (19.5, 13.0)]);
