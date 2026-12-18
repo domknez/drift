@@ -528,10 +528,10 @@ const PIN_HOVER: usize = 400;
 /// The latest pinned message, one line of it: clicked, it's shown where it is in the
 /// conversation (or, further back than what's loaded, in the list of pins). With more
 /// than one, a button for the list of them all.
-fn pin_strip(ui: &mut Ui, ws: &mut Workspace, rect: Rect) {
+/// Where the pinned strip's parts go in `rect`: the newest pin's area, and the
+/// button for the list of them (with its label) when there's more than one.
+fn pin_strip_rects(ui: &Ui, rect: Rect, count: usize) -> (Rect, Option<(Rect, std::sync::Arc<egui::Galley>)>) {
     let p = colors();
-    let Some(m) = ws.pinned.first().cloned() else { return };
-    let count = ws.pinned.len();
     let inner = rect.shrink2(vec2(metrics::PAGE_PAD, 0.0));
     // The list's button on the right, the message filling the rest.
     let all = (count > 1).then(|| {
@@ -541,7 +541,64 @@ fn pin_strip(ui: &mut Ui, ws: &mut Workspace, rect: Rect) {
         (Rect::from_min_size(pos2(inner.right() - size.x, rect.center().y - size.y / 2.0), size), galley)
     });
     let right = all.as_ref().map_or(inner.right(), |(r, _)| r.left() - 10.0);
-    let area = Rect::from_min_max(pos2(inner.left(), rect.top() + 4.0), pos2(right, rect.bottom() - 4.0));
+    (Rect::from_min_max(pos2(inner.left(), rect.top() + 4.0), pos2(right, rect.bottom() - 4.0)), all)
+}
+
+/// The pinned strip's look: the newest pin `m` (of `count`) in `area`, the list's
+/// button in `all`, lit as they're hovered or open.
+#[allow(clippy::too_many_arguments)]
+fn paint_pin_strip(
+    ui: &mut Ui,
+    rect: Rect,
+    area: Rect,
+    all: Option<(Rect, std::sync::Arc<egui::Galley>)>,
+    m: &Message,
+    count: usize,
+    lit: bool,
+    all_lit: bool,
+    pins_open: bool,
+) {
+    let p = colors();
+    ui.painter().rect_filled(rect, CornerRadius::ZERO, p.panel);
+    if lit {
+        ui.painter().rect_filled(area.expand2(vec2(6.0, 0.0)), CornerRadius::same(8), p.hover);
+    }
+    // An accent bar, the pin, then who and what.
+    let bar = Rect::from_min_size(pos2(area.left(), area.top() + 5.0), vec2(3.0, area.height() - 10.0));
+    ui.painter().rect_filled(bar, CornerRadius::same(2), p.accent);
+    icons::paint(ui.painter(), Rect::from_center_size(pos2(bar.right() + 16.0, area.center().y), vec2(16.0, 16.0)), Icon::Pin, p.accent);
+    let text_rect = Rect::from_min_max(pos2(bar.right() + 32.0, area.top()), pos2(area.right() - 4.0, area.bottom()));
+    let mut t = ui.new_child(egui::UiBuilder::new().max_rect(text_rect).layout(Layout::top_down(Align::Min)));
+    t.add_space(3.0);
+    t.spacing_mut().item_spacing.y = 0.0;
+    let who = if count > 1 { format!("Pinned · {}", m.author.name) } else { format!("Pinned message · {}", m.author.name) };
+    t.add(egui::Label::new(RichText::new(who).font(ty::meta()).color(p.accent)).truncate().selectable(false));
+    t.add(egui::Label::new(RichText::new(text::flatten(&m.body)).font(ty::small()).color(p.text)).truncate().selectable(false));
+    if let Some((r, galley)) = all {
+        let fill = if all_lit || pins_open { p.hover } else { p.surface };
+        ui.painter().rect_filled(r, CornerRadius::same(8), fill);
+        let chevron = if pins_open { Icon::ChevronUp } else { Icon::ChevronDown };
+        ui.painter().galley(pos2(r.left() + 10.0, r.center().y - galley.size().y / 2.0), galley, p.dim);
+        icons::paint(ui.painter(), Rect::from_center_size(pos2(r.right() - 13.0, r.center().y), vec2(13.0, 13.0)), chevron, p.dim);
+    }
+    ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, p.line));
+}
+
+/// The newest of `pinned` in a strip in `rect`, only to look at (in the conversation beside).
+pub fn still_pin_strip(ui: &mut Ui, rect: Rect, pinned: &[Message]) {
+    let Some(m) = pinned.first() else { return };
+    let (area, all) = pin_strip_rects(ui, rect, pinned.len());
+    paint_pin_strip(ui, rect, area, all, m, pinned.len(), false, false, false);
+}
+
+/// How tall the pinned strip is, when there's one.
+pub const PINNED_STRIP: f32 = PIN_STRIP;
+
+fn pin_strip(ui: &mut Ui, ws: &mut Workspace, rect: Rect) {
+    let p = colors();
+    let Some(m) = ws.pinned.first().cloned() else { return };
+    let count = ws.pinned.len();
+    let (area, all) = pin_strip_rects(ui, rect, count);
     let said = text::flatten(&m.body);
     let response = ui.interact(area, ui.scope_id().with("pin-strip"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
     widgets::control(ui, &response, egui::Role::Button, &format!("Pinned message from {}: {said}", m.author.name));
@@ -556,38 +613,20 @@ fn pin_strip(ui: &mut Ui, ws: &mut Workspace, rect: Rect) {
         ui.label(RichText::new(short).font(ty::small()).color(p.text));
         ui.label(RichText::new(format!("{} · click to show it", ago(m.at))).font(ty::meta()).color(p.faint));
     });
-    ui.painter().rect_filled(rect, CornerRadius::ZERO, p.panel);
-    if response.hovered() {
-        ui.painter().rect_filled(area.expand2(vec2(6.0, 0.0)), CornerRadius::same(8), p.hover);
-    }
-    // An accent bar, the pin, then who and what.
-    let bar = Rect::from_min_size(pos2(area.left(), area.top() + 5.0), vec2(3.0, area.height() - 10.0));
-    ui.painter().rect_filled(bar, CornerRadius::same(2), p.accent);
-    icons::paint(ui.painter(), Rect::from_center_size(pos2(bar.right() + 16.0, area.center().y), vec2(16.0, 16.0)), Icon::Pin, p.accent);
-    let text_rect = Rect::from_min_max(pos2(bar.right() + 32.0, area.top()), pos2(area.right() - 4.0, area.bottom()));
-    let mut t = ui.new_child(egui::UiBuilder::new().max_rect(text_rect).layout(Layout::top_down(Align::Min)));
-    t.add_space(3.0);
-    t.spacing_mut().item_spacing.y = 0.0;
-    let who = if count > 1 { format!("Pinned · {}", m.author.name) } else { format!("Pinned message · {}", m.author.name) };
-    t.add(egui::Label::new(RichText::new(who).font(ty::meta()).color(p.accent)).truncate().selectable(false));
-    t.add(egui::Label::new(RichText::new(said).font(ty::small()).color(p.text)).truncate().selectable(false));
+    let b = all.as_ref().map(|(r, _)| {
+        let b = ui.interact(*r, ui.scope_id().with("pins-all"), Sense::click()).on_hover_text("All pinned messages");
+        widgets::control(ui, &b, egui::Role::Button, "All pinned messages");
+        b
+    });
+    let all_lit = b.as_ref().is_some_and(egui::Response::hovered);
+    paint_pin_strip(ui, rect, area, all, &m, count, response.hovered(), all_lit, ws.pins_open);
     if response.clicked() && !ws.show_pinned(&m.id) {
         ws.show_further_back(ui.ctx(), &m.id, m.at);
     }
     unpin_menu(ws, &response, &m);
-    if let Some((r, galley)) = all {
-        let b = ui.interact(r, ui.scope_id().with("pins-all"), Sense::click()).on_hover_text("All pinned messages");
-        widgets::control(ui, &b, egui::Role::Button, "All pinned messages");
-        let fill = if b.hovered() || ws.pins_open { p.hover } else { p.surface };
-        ui.painter().rect_filled(r, CornerRadius::same(8), fill);
-        let chevron = if ws.pins_open { Icon::ChevronUp } else { Icon::ChevronDown };
-        ui.painter().galley(pos2(r.left() + 10.0, r.center().y - galley.size().y / 2.0), galley, p.dim);
-        icons::paint(ui.painter(), Rect::from_center_size(pos2(r.right() - 13.0, r.center().y), vec2(13.0, 13.0)), chevron, p.dim);
-        if b.clicked() {
-            ws.pins_open = !ws.pins_open;
-        }
+    if b.is_some_and(|b| b.clicked()) {
+        ws.pins_open = !ws.pins_open;
     }
-    ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, p.line));
 }
 
 /// A pinned message's right-click menu: unpinning it, where that can be done.

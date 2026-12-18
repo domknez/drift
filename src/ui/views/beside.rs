@@ -45,7 +45,15 @@ pub fn show(ui: &mut Ui, ws: &mut Workspace) {
 
     // The messages, to read; a click anywhere in them brings the conversation to the front.
     let bottom = full.bottom() - COMPOSER;
-    let body = Rect::from_min_max(pos2(full.left(), header.bottom()), pos2(full.right(), bottom));
+    // Its newest pin, as the open conversation shows it, so nothing moves when they swap.
+    let pinned = ws.pinned_of(&id).to_vec();
+    let mut top = header.bottom();
+    if !pinned.is_empty() {
+        let strip = Rect::from_min_size(pos2(full.left(), top), vec2(full.width(), conversation::PINNED_STRIP));
+        conversation::still_pin_strip(ui, strip, &pinned);
+        top = strip.bottom();
+    }
+    let body = Rect::from_min_max(pos2(full.left(), top), pos2(full.right(), bottom));
     let mut page = ui.new_child(egui::UiBuilder::new().max_rect(body).layout(Layout::top_down(Align::Min)));
     match ws.beside_messages() {
         None => {
@@ -77,7 +85,7 @@ pub fn show(ui: &mut Ui, ws: &mut Workspace) {
                 top_at: None,
                 custom_emoji: &custom_emoji,
                 recent_emoji: &recent_emoji,
-                new_after: None,
+                new_after: conversation.as_ref().and_then(|c| c.read_up_to.filter(|_| c.unread)),
                 new_scrolled: true,
                 members: &members,
                 names: &names,

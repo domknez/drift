@@ -43,8 +43,15 @@ const IDLE_AFTER: f64 = 5.0 * 60.0;
 /// Searching messages starts once typing has paused this long.
 const SEARCH_PAUSE: Duration = Duration::from_millis(500);
 
-/// Up to which message (a time in ms) each member, by id, has read.
-type ReadPositions = Vec<(String, i64)>;
+/// The conversation beside, fetched: its messages, its pinned ones, and in a chat
+/// who has read how far (each by id, up to a time in ms), so it looks as it will
+/// when it's brought forward.
+struct Beside {
+    id: ConversationId,
+    messages: Vec<Message>,
+    pinned: Option<Vec<Message>>,
+    read_by: Option<Vec<(String, i64)>>,
+}
 
 pub struct Workspace {
     pub backend: Arc<dyn Backend>,
@@ -126,8 +133,7 @@ pub struct Workspace {
     pub beside: Option<ConversationId>,
     /// It's on the left of the open one (they swap places as they swap roles).
     pub beside_left: bool,
-    /// The conversation beside's messages, and in a chat who has read how far.
-    beside_load: Load<(ConversationId, Vec<Message>, Option<ReadPositions>), Error>,
+    beside_load: Load<Beside, Error>,
     beside_at: Option<Instant>,
     /// The conversations open before, the latest last, and those gone back from.
     back: Vec<ConversationId>,
@@ -772,6 +778,11 @@ impl Workspace {
         self.beside_left = false;
         self.beside_load = Load::Idle;
         self.beside_at = None;
+    }
+
+    /// A conversation's pinned messages, as last fetched.
+    pub fn pinned_of(&self, id: &str) -> &[Message] {
+        self.pinned_cache.get(id).map_or(&[], Vec::as_slice)
     }
 
     /// The conversation beside's messages, as last fetched.
@@ -2119,9 +2130,12 @@ impl Workspace {
         }
         if let Some(result) = self.beside_load.take() {
             match result {
-                Ok((id, messages, positions)) => {
+                Ok(Beside { id, messages, pinned, read_by }) => {
                     self.cache_messages(&id, &messages);
-                    if let Some(positions) = positions {
+                    if let Some(pinned) = pinned {
+                        self.pinned_cache.insert(id.clone(), pinned);
+                    }
+                    if let Some(positions) = read_by {
                         let me = self.me_id.clone();
                         self.read_cache.insert(id, positions.into_iter().filter(|(who, _)| *who != me).collect());
                     }
@@ -2171,8 +2185,9 @@ impl Workspace {
                 self.directory.as_ref().and_then(|d| d.conversation(&id)).is_some_and(|c| matches!(c.kind, Kind::Chat | Kind::Meeting));
             self.beside_load = Load::start(ctx, move || {
                 let messages = backend.messages(&id)?;
-                let positions = if chat { backend.read_by(&id).ok() } else { None };
-                Ok((id, messages, positions))
+                let pinned = backend.pinned(&id).ok();
+                let read_by = if chat { backend.read_by(&id).ok() } else { None };
+                Ok(Beside { id, messages, pinned, read_by })
             });
         }
         if let Some(id) = self.open.clone()
@@ -2548,6 +2563,10 @@ impl Workspace {
         self.new_scrolled = false;
         self.new_checked = false;
         self.check_new();
+        // From beside, it stays where it was there (at its end), not taken to its new messages.
+        if swap {
+            self.new_scrolled = true;
+        }
     }
 
     /// Where the open conversation's unread messages start, from the list (once per
