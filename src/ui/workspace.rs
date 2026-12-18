@@ -43,6 +43,9 @@ const IDLE_AFTER: f64 = 5.0 * 60.0;
 /// Searching messages starts once typing has paused this long.
 const SEARCH_PAUSE: Duration = Duration::from_millis(500);
 
+/// Up to which message (a time in ms) each member, by id, has read.
+type ReadPositions = Vec<(String, i64)>;
+
 pub struct Workspace {
     pub backend: Arc<dyn Backend>,
     pub section: Section,
@@ -123,7 +126,8 @@ pub struct Workspace {
     pub beside: Option<ConversationId>,
     /// It's on the left of the open one (they swap places as they swap roles).
     pub beside_left: bool,
-    beside_load: Load<(ConversationId, Vec<Message>), Error>,
+    /// The conversation beside's messages, and in a chat who has read how far.
+    beside_load: Load<(ConversationId, Vec<Message>, Option<ReadPositions>), Error>,
     beside_at: Option<Instant>,
     /// The conversations open before, the latest last, and those gone back from.
     back: Vec<ConversationId>,
@@ -141,6 +145,9 @@ pub struct Workspace {
     /// fetched for each conversation, shown at once when it's opened again).
     pub pinned: Vec<Message>,
     pinned_cache: HashMap<String, Vec<Message>>,
+    /// Who has read how far in each chat (but the user), as last fetched: shown at once
+    /// when it's opened, or beside, so "Seen" doesn't come in late and move the messages.
+    pub read_cache: HashMap<String, Vec<(String, i64)>>,
     pinned_load: Load<(ConversationId, Vec<Message>), Error>,
     pinned_at: Option<Instant>,
     /// Whether the list of the open conversation's pinned messages is showing.
@@ -510,6 +517,7 @@ impl Workspace {
             messages_load: Load::Idle,
             pinned: Vec::new(),
             pinned_cache: HashMap::new(),
+            read_cache: HashMap::new(),
             pinned_load: Load::Idle,
             pinned_at: None,
             pins_open: false,
@@ -2046,11 +2054,14 @@ impl Workspace {
         }
         if let Some(result) = self.read_load.take() {
             match result {
-                Ok((id, positions)) if Some(&id) == self.open.as_ref() => {
+                Ok((id, positions)) => {
                     let me = self.me_id.clone();
-                    self.read_by = positions.into_iter().filter(|(who, _)| *who != me).collect();
+                    let positions: Vec<_> = positions.into_iter().filter(|(who, _)| *who != me).collect();
+                    if Some(&id) == self.open.as_ref() {
+                        self.read_by = positions.clone();
+                    }
+                    self.read_cache.insert(id, positions);
                 }
-                Ok(_) => {}
                 Err(e) => log_debug!("read positions: {e}"),
             }
         }
@@ -2108,7 +2119,13 @@ impl Workspace {
         }
         if let Some(result) = self.beside_load.take() {
             match result {
-                Ok((id, messages)) => self.cache_messages(&id, &messages),
+                Ok((id, messages, positions)) => {
+                    self.cache_messages(&id, &messages);
+                    if let Some(positions) = positions {
+                        let me = self.me_id.clone();
+                        self.read_cache.insert(id, positions.into_iter().filter(|(who, _)| *who != me).collect());
+                    }
+                }
                 Err(Error::SignedOut) => return Some(Outcome::SignedOut),
                 Err(e) => log_debug!("the conversation beside: {e}"),
             }
@@ -2150,7 +2167,13 @@ impl Workspace {
         {
             self.beside_at = Some(Instant::now());
             let backend = self.backend.clone();
-            self.beside_load = Load::start(ctx, move || backend.messages(&id).map(|m| (id, m)));
+            let chat =
+                self.directory.as_ref().and_then(|d| d.conversation(&id)).is_some_and(|c| matches!(c.kind, Kind::Chat | Kind::Meeting));
+            self.beside_load = Load::start(ctx, move || {
+                let messages = backend.messages(&id)?;
+                let positions = if chat { backend.read_by(&id).ok() } else { None };
+                Ok((id, messages, positions))
+            });
         }
         if let Some(id) = self.open.clone()
             && !self.pinned_load.is_running()
@@ -2501,7 +2524,7 @@ impl Workspace {
             self.with_sent_here(id, &mut m);
             m
         });
-        self.read_by.clear();
+        self.read_by = self.read_cache.get(id).cloned().unwrap_or_default();
         self.read_at = None;
         self.pinned = self.pinned_cache.get(id).cloned().unwrap_or_default();
         self.pinned_load = Load::Idle;

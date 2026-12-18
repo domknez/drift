@@ -54,6 +54,8 @@ pub fn show(ui: &mut Ui, ws: &mut Workspace) {
         }
         Some(messages) => {
             let me = ws.me_id.clone();
+            let read_by = ws.read_cache.get(&id).cloned().unwrap_or_default();
+            let is_chat = conversation.as_ref().is_some_and(|c| matches!(c.kind, Kind::Chat | Kind::Meeting));
             let members = conversation.as_ref().map(|c| c.members.clone()).unwrap_or_default();
             let names = ws.names();
             let authors = ws.authors();
@@ -63,8 +65,8 @@ pub fn show(ui: &mut Ui, ws: &mut Workspace) {
             let recent_emoji = ws.recent_emoji.clone().unwrap_or_default();
             let mut view = conversation::View {
                 me: &me,
-                read_by: &[],
-                seen_pending: false,
+                read_by: &read_by,
+                seen_pending: read_by.is_empty() && is_chat,
                 channel,
                 meeting: conversation.as_ref().is_some_and(|c| c.kind == Kind::Meeting),
                 open: None,
