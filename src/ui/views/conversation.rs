@@ -278,7 +278,7 @@ pub fn show(ui: &mut Ui, ws: &mut Workspace) {
                         ui.add_space(30.0);
                         ui.vertical_centered(|ui| ui.label(RichText::new("No messages yet. Say hello.").font(ty::body()).color(p.faint)));
                     } else {
-                        action = list(ui, &mut ws.pictures, &messages, &mut view);
+                        action = at_width(ui, |ui| list(ui, &mut ws.pictures, &messages, &mut view));
                     }
                 });
             });
@@ -882,6 +882,17 @@ fn floating_day(ui: &Ui, list: Rect, at: i64, since: f32) {
         egui::StrokeKind::Inside,
     );
     painter.galley(pill.center() - galley.size() / 2.0, galley, p.dim.gamma_multiply(alpha));
+}
+
+/// `add` as wide as the list is, never wider: something in a message that can't
+/// wrap (a long address, a line of code) would widen what a scroll area holds, and
+/// with it the list, moving every bubble against its right edge.
+pub fn at_width<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let rect = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 0.0));
+    let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(rect.min, vec2(rect.width(), f32::INFINITY))));
+    let out = add(&mut inner);
+    ui.allocate_rect(Rect::from_min_size(rect.min, vec2(rect.width(), inner.min_rect().height())), Sense::hover());
+    out
 }
 
 /// The messages: in a channel its posts (replies are in their threads), in a chat

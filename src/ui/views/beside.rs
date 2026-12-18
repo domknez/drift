@@ -80,7 +80,7 @@ pub fn show(ui: &mut Ui, ws: &mut Workspace) {
                 open: None,
                 focus: None,
                 scrolled: true,
-                newest: usize::MAX,
+                newest: crate::ui::workspace::NEWEST,
                 conversation: &id,
                 top_at: None,
                 custom_emoji: &custom_emoji,
@@ -104,7 +104,7 @@ pub fn show(ui: &mut Ui, ws: &mut Workspace) {
                     } else {
                         // What's clicked here only brings it to the front (the click
                         // below is over everything).
-                        let _ = conversation::list(ui, &mut ws.pictures, &messages, &mut view);
+                        let _ = conversation::at_width(ui, |ui| conversation::list(ui, &mut ws.pictures, &messages, &mut view));
                     }
                 });
             });
