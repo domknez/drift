@@ -121,14 +121,15 @@ pub fn key_of(ch: char) -> Option<&'static str> {
 
 /// The emoji `text` starts with, if Teams has a picture of it: its key and how
 /// many bytes of `text` it takes. A sequence (🤦‍♂️, 👍🏽, a flag) is one emoji, the
-/// longest that matches; variation selectors are taken along.
+/// longest that matches; variation selectors are taken along, and so are skin
+/// tones (Teams' pictures have none: the plain one stands for it).
 pub fn emoji_at(text: &str) -> Option<(&'static str, usize)> {
     let c = catalog();
     let mut bare = String::new();
     let mut found = None;
     let mut count = 0;
     for (at, ch) in text.char_indices() {
-        if ch == '\u{fe0f}' {
+        if ch == '\u{fe0f}' || ('\u{1f3fb}'..='\u{1f3ff}').contains(&ch) {
             if let Some((key, end)) = found
                 && end == at
             {
@@ -292,6 +293,9 @@ mod tests {
         assert_eq!(emoji_at("🤦 ok").map(|(_, n)| n), Some("🤦".len()));
         assert_eq!(emoji_at("❤\u{fe0f}!"), Some(("heart", "❤\u{fe0f}".len())));
         assert_eq!(emoji_at("ok"), None);
+        assert_eq!(emoji_at("👍🏽!"), Some(("yes", "👍🏽".len())));
+        let coder = "👨🏽\u{200d}💻";
+        assert_eq!(emoji_at(coder).map(|(_, n)| n), Some(coder.len()));
     }
 
     #[test]

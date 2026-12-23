@@ -83,6 +83,7 @@ pub fn show(ui: &mut Ui, ws: &mut Workspace) {
                 newest: crate::ui::workspace::NEWEST,
                 conversation: &id,
                 top_at: None,
+                day_in_view: false,
                 custom_emoji: &custom_emoji,
                 recent_emoji: &recent_emoji,
                 new_after: conversation.as_ref().and_then(|c| c.read_up_to.filter(|_| c.unread)),

@@ -24,6 +24,7 @@ fn person(id: &str) -> (&'static str, &'static str) {
         "priya" => ("8:orgid:priya", "Priya Nair"),
         "jonas" => ("8:orgid:jonas", "Jonas Weber"),
         "lea" => ("8:orgid:lea", "Lea Novak"),
+        "billy" => ("28:billy", "Billy"),
         _ => ("28:repos", "Repos"),
     }
 }
@@ -405,6 +406,21 @@ impl Backend for Demo {
                 today(10, 44),
                 "<p>Small one, mostly gestures. Happy to pair on it after stand-up <img itemtype=\"http://schema.skype.com/Emoji\" itemid=\"smile\" alt=\"🙂\"></p>",
                 None,
+                vec![],
+            ),
+            // A bot's card with lines of prose, wrapped as they come.
+            message(
+                "1007",
+                None,
+                "billy",
+                today(11, 0),
+                "",
+                Some(Card {
+                    title: "Happy birthday, Maya Lindqvist! 🎂".into(),
+                    detail: "Today, we are celebrating Maya Lindqvist's birthday! Wish her a great day and a wonderful year ahead.\nSend your wishes in the thread below.".into(),
+                    link: None,
+                    facts: Vec::new(),
+                }),
                 vec![],
             ),
         ])

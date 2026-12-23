@@ -66,6 +66,7 @@ pub fn show(ui: &mut Ui, ws: &mut Workspace) {
                 newest: usize::MAX,
                 conversation: &conversation,
                 top_at: None,
+                day_in_view: false,
                 custom_emoji: &custom_emoji,
                 recent_emoji: &recent_emoji,
                 new_after: None,

@@ -254,6 +254,7 @@ pub fn show(ui: &mut Ui, ws: &mut Workspace) {
                 newest: ws.newest,
                 conversation: &id,
                 top_at: None,
+                day_in_view: false,
                 custom_emoji: &custom_emoji,
                 recent_emoji: &recent_emoji,
                 new_after: ws.new_after,
@@ -302,7 +303,7 @@ pub fn show(ui: &mut Ui, ws: &mut Workspace) {
                 ws.scrolled_at.1 = Some(std::time::Instant::now());
             }
             ws.scrolled_at.0 = offset;
-            if let (Some(at), Some(since)) = (view.top_at, ws.scrolled_at.1) {
+            if let (Some(at), Some(since), false) = (view.top_at, ws.scrolled_at.1, view.day_in_view) {
                 floating_day(ui, scrolled.inner_rect, at, since.elapsed().as_secs_f32());
             }
             // At the bottom, everything's seen; scrolled up, a button back down (with
@@ -824,8 +825,8 @@ fn empty(ui: &mut Ui, loaded: bool) {
     });
 }
 
-/// A day, as a pill in the middle.
-pub fn day_pill(ui: &mut Ui, at: i64) {
+/// A day, as a pill in the middle; where it went.
+pub fn day_pill(ui: &mut Ui, at: i64) -> Rect {
     let p = colors();
     ui.add_space(10.0);
     let label = time::day(at, time::now_ms());
@@ -835,6 +836,7 @@ pub fn day_pill(ui: &mut Ui, at: i64) {
     ui.painter().rect_filled(pill, CornerRadius::same(12), p.surface);
     ui.painter().galley(pill.center() - galley.size() / 2.0, galley, p.faint);
     ui.add_space(4.0);
+    pill
 }
 
 /// A round button at the bottom of the list, back to the newest message; with
@@ -919,6 +921,8 @@ pub struct View<'a> {
     pub conversation: &'a str,
     /// When the message at the top of the visible part was sent (set by [`list`]).
     pub top_at: Option<i64>,
+    /// A day pill is at the top of the list (so the floating one isn't shown).
+    pub day_in_view: bool,
     /// For reacting with any emoji: the organisation's, and those picked lately.
     pub custom_emoji: &'a [crate::model::CustomEmoji],
     pub recent_emoji: &'a [String],
@@ -1022,7 +1026,12 @@ pub fn list(ui: &mut Ui, pictures: &mut Pictures, messages: &[Message], view: &m
             view.top_at = Some(m.at);
         }
         if new_day {
-            day_pill(ui, m.at);
+            let pill = day_pill(ui, m.at);
+            // A day pill at the top already says the day: none floats over it.
+            let top = ui.clip_rect().top();
+            if pill.bottom() > top && pill.top() < top + 48.0 {
+                view.day_in_view = true;
+            }
         }
         if first_new == Some(start + i) {
             let line = new_messages(ui);
@@ -1708,24 +1717,10 @@ fn emoji_over_text(ui: &Ui, pictures: &mut Pictures, output: &egui::text_edit::T
     // line isn't cut off (the text wraps short of the edge to leave them the room).
     let mut painter = ui.painter().clone();
     painter.set_clip_rect(output.text_clip_rect.expand2(vec2(EMOJI_SPILL, 0.0)));
-    // By the rows as laid out: a cursor at a wrap is at the end of the row before,
-    // and an emoji that starts a row got its picture there.
-    // An emoji reaches to the next character on its row (over a variation selector
-    // after it, say), or keeps its own width at the row's end.
-    let glyphs = galley.rows.iter().flat_map(|row| {
-        // What only modifies an emoji (a variation selector, say) is laid out as a
-        // glyph of no width carrying the emoji's own character: not one more emoji.
-        row.glyphs.iter().enumerate().filter(|(_, g)| g.advance_width > 0.0).map(move |(i, g)| {
-            let next = row.glyphs[i + 1..].iter().find(|n| n.advance_width > 0.0).map(|n| n.pos.x);
-            (g, next, row.pos)
-        })
-    });
-    for (g, next, row) in glyphs {
-        let Some(key) = crate::model::emoji::key_of(g.chr) else { continue };
-        let mut glyph = g.logical_rect();
-        glyph.max.x = next.unwrap_or(glyph.max.x).max(glyph.max.x);
-        let glyph = glyph.translate(row.to_vec2() + output.galley_pos.to_vec2());
+    // An emoji (one joined of several, too) covers all of its glyphs.
+    for (key, glyph) in crate::ui::widgets::emoji_spans(galley) {
         let Some(texture) = pictures.get(&Picture::Emoji(key.to_string())) else { continue };
+        let glyph = glyph.translate(output.galley_pos.to_vec2());
         painter.rect_filled(glyph, CornerRadius::ZERO, behind);
         let side = glyph.height().min(glyph.width() + 4.0) * 0.95;
         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));

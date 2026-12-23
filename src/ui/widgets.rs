@@ -10,38 +10,68 @@ use eframe::egui::{
 };
 
 /// One line of text, cut short with "…" where it doesn't fit, its emoji in colour
-/// (the service's pictures of them, over their glyphs) once loaded.
+/// (the service's pictures of them, over their glyphs) once loaded. A joined emoji
+/// (🤦‍♂️, 👍🏽, a flag) is one picture.
 pub fn emoji_line(ui: &mut Ui, pictures: &mut Pictures, text: &str, font: egui::FontId, color: Color32) -> Response {
     let mut job = egui::text::LayoutJob { wrap: egui::text::TextWrapping::truncate_at_width(ui.available_width()), ..Default::default() };
     // Runs of plain text, and each emoji with a picture on its own, unseen (the picture goes over it).
-    let mut run = String::new();
-    let mut pictured = false;
-    for ch in text.chars() {
-        let has = crate::model::emoji::key_of(ch).is_some_and(|key| pictures.get(&Picture::Emoji(key.to_string())).is_some());
-        if has != pictured && !run.is_empty() {
-            let c = if pictured { Color32::TRANSPARENT } else { color };
-            job.append(&std::mem::take(&mut run), 0.0, egui::TextFormat::simple(font.clone(), c));
+    let mut plain = 0;
+    let mut at = 0;
+    while at < text.len() {
+        let Some((key, len)) = crate::model::emoji::emoji_at(&text[at..]) else {
+            at += text[at..].chars().next().map_or(1, char::len_utf8);
+            continue;
+        };
+        if pictures.get(&Picture::Emoji(key.to_string())).is_some() {
+            job.append(&text[plain..at], 0.0, egui::TextFormat::simple(font.clone(), color));
+            job.append(&text[at..at + len], 0.0, egui::TextFormat::simple(font.clone(), Color32::TRANSPARENT));
+            plain = at + len;
         }
-        pictured = has;
-        run.push(ch);
+        at += len;
     }
-    if !run.is_empty() {
-        job.append(&run, 0.0, egui::TextFormat::simple(font.clone(), if pictured { Color32::TRANSPARENT } else { color }));
-    }
+    job.append(&text[plain..], 0.0, egui::TextFormat::simple(font.clone(), color));
     let galley = ui.fonts_mut(|f| f.layout_job(job));
     let (rect, response) = ui.allocate_exact_size(galley.size(), Sense::hover());
     ui.painter().galley(rect.min, galley.clone(), color);
-    for row in &galley.rows {
-        for g in row.glyphs.iter().filter(|g| g.advance_width > 0.0) {
-            let Some(key) = crate::model::emoji::key_of(g.chr) else { continue };
-            let Some(texture) = pictures.get(&Picture::Emoji(key.to_string())) else { continue };
-            let glyph = g.logical_rect().translate(row.pos.to_vec2() + rect.min.to_vec2());
-            let side = glyph.height() * 0.9;
-            let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-            ui.painter().image(texture, Rect::from_center_size(glyph.center(), vec2(side, side)), uv, Color32::WHITE);
-        }
+    for (key, glyph) in emoji_spans(&galley) {
+        let Some(texture) = pictures.get(&Picture::Emoji(key.to_string())) else { continue };
+        let glyph = glyph.translate(rect.min.to_vec2());
+        let side = glyph.height() * 0.9;
+        let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        ui.painter().image(texture, Rect::from_center_size(glyph.center(), vec2(side, side)), uv, Color32::WHITE);
     }
     response
+}
+
+/// The emoji in laid-out text that Teams has pictures of, each with where its glyphs
+/// are in the galley: a joined emoji (🤦‍♂️, 👍🏽, a flag) is one, over all of its
+/// glyphs on its row. A galley has a glyph for every character but a new line.
+pub fn emoji_spans(galley: &egui::Galley) -> Vec<(&'static str, Rect)> {
+    let text = galley.job.text.as_str();
+    let glyphs: Vec<_> = galley.rows.iter().flat_map(|row| row.glyphs.iter().map(move |g| (row.pos, g))).collect();
+    let chars: Vec<(usize, char)> = text.char_indices().filter(|(_, c)| *c != '\n').collect();
+    let count = chars.len().min(glyphs.len());
+    let mut out = Vec::new();
+    let mut k = 0;
+    while k < count {
+        let (at, ch) = chars[k];
+        let (row, first) = glyphs[k];
+        // Past where the text was cut short ("…"), glyphs no longer match it.
+        let Some((key, len)) = crate::model::emoji::emoji_at(&text[at..]).filter(|_| first.chr == ch) else {
+            k += 1;
+            continue;
+        };
+        let end = k + chars[k..].iter().take_while(|(b, _)| *b < at + len).count();
+        let mut rect = first.logical_rect().translate(row.to_vec2());
+        for (r, g) in &glyphs[k + 1..end.min(count)] {
+            if *r == row && g.advance_width > 0.0 {
+                rect = rect.union(g.logical_rect().translate(r.to_vec2()));
+            }
+        }
+        out.push((key, rect));
+        k = end;
+    }
+    out
 }
 
 /// A round avatar: the picture once it's loaded, the initials until then.
@@ -815,7 +845,8 @@ pub fn file(ui: &mut Ui, file: &crate::model::File) -> bool {
     download
 }
 
-/// A card a bot posted, as one compact row; clicking it opens its link.
+/// A card a bot posted: its title, its lines wrapped and its facts; clicking it
+/// opens its link.
 pub fn card(ui: &mut Ui, card: &Card) {
     let p = colors();
     ui.add_space(2.0);
@@ -837,7 +868,7 @@ pub fn card(ui: &mut Ui, card: &Card) {
                         ui.add(egui::Label::new(RichText::new(&card.title).font(ty::small_strong()).color(color)).wrap());
                     }
                     if !card.detail.is_empty() {
-                        ui.add(egui::Label::new(RichText::new(&card.detail).font(ty::mono_small()).color(p.faint)).truncate());
+                        ui.add(egui::Label::new(RichText::new(&card.detail).font(ty::small()).color(p.dim)).wrap());
                     }
                     if !card.facts.is_empty() {
                         ui.add_space(3.0);

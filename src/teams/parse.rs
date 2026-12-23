@@ -439,7 +439,7 @@ fn card(v: &Value) -> Option<Card> {
         return None;
     }
     let title = if lines.is_empty() { String::new() } else { lines.remove(at).0 };
-    let detail = lines.into_iter().map(|(l, _)| l).take(2).collect::<Vec<_>>().join(" · ");
+    let detail = lines.into_iter().map(|(l, _)| l).take(4).collect::<Vec<_>>().join("\n");
     let facts = found.facts.into_iter().map(|(t, v)| (t.trim_end_matches(':').to_string(), strip_link(&v, &mut None))).take(6).collect();
     Some(Card { title, detail, link: found.link, facts })
 }
