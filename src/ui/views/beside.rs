@@ -71,6 +71,7 @@ pub fn show(ui: &mut Ui, ws: &mut Workspace) {
             let reminders = ws.reminders_here();
             let custom_emoji = ws.custom_emoji.clone();
             let recent_emoji = ws.recent_emoji.clone().unwrap_or_default();
+            let previews = std::mem::take(&mut ws.previews);
             let mut view = conversation::View {
                 me: &me,
                 read_by: &read_by,
@@ -95,6 +96,8 @@ pub fn show(ui: &mut Ui, ws: &mut Workspace) {
                 reminders: &reminders,
                 compact: ws.options.compact,
                 pins: None,
+                previews: ws.options.link_previews.then_some(&previews),
+                wanted: Vec::new(),
             };
             egui::ScrollArea::vertical().id_salt(("beside", &id)).stick_to_bottom(true).auto_shrink([false, false]).show(&mut page, |ui| {
                 Frame::new().inner_margin(Margin::symmetric(metrics::PAGE_PAD as i8, 10)).show(ui, |ui| {
@@ -109,6 +112,8 @@ pub fn show(ui: &mut Ui, ws: &mut Workspace) {
                     }
                 });
             });
+            let wanted = view.wanted;
+            conversation::want_previews(ws, previews, wanted);
         }
     }
 

@@ -404,7 +404,7 @@ impl Backend for Demo {
                 None,
                 "maya",
                 today(10, 44),
-                "<p>Small one, mostly gestures. Happy to pair on it after stand-up <img itemtype=\"http://schema.skype.com/Emoji\" itemid=\"smile\" alt=\"🙂\"></p>",
+                "<p>Small one, mostly gestures, details in <a href=\"https://github.com/halcyon/pm-ui/pull/10503\">the PR</a>. Happy to pair on it after stand-up <img itemtype=\"http://schema.skype.com/Emoji\" itemid=\"smile\" alt=\"🙂\"></p>",
                 None,
                 vec![],
             ),
@@ -459,6 +459,17 @@ impl Backend for Demo {
             Picture::Image(url) if url.starts_with("demo:") => Ok(gradient(480, 300)),
             _ => Err(Error::Service("no pictures in the demo".into())),
         }
+    }
+
+    fn link_preview(&self, url: &str) -> Result<Option<crate::model::preview::LinkPreview>> {
+        Ok(url.starts_with("https://github.com/").then(|| crate::model::preview::LinkPreview {
+            url: url.into(),
+            site: "GitHub".into(),
+            title: "halcyon/pm-ui: Timelines, rules and releases for the PM team".into(),
+            description: "Pan by dragging, zoom with ⌘ + wheel, and rules that fire once whether scheduled or not. Contribute to halcyon/pm-ui on GitHub."
+                .into(),
+            image: Some("demo:repo".into()),
+        }))
     }
 
     fn send(&self, _conversation: &str, _message: &Outgoing) -> Result<()> {

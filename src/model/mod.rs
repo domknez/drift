@@ -5,6 +5,7 @@ pub mod emoji;
 pub mod event;
 pub mod highlight;
 pub mod markdown;
+pub mod preview;
 pub mod text;
 pub mod time;
 

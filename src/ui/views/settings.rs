@@ -230,6 +230,9 @@ fn layout(ui: &mut Ui, o: Options) -> Option<Request> {
     if switch_row(ui, "Message previews", "The newest message under each conversation's name", o.list_previews) {
         to.list_previews = !o.list_previews;
     }
+    if switch_row(ui, "Link previews", "A link's title, summary and picture under the message", o.link_previews) {
+        to.link_previews = !o.link_previews;
+    }
     if switch_row(ui, "Compact", "Tighter rows in the list, smaller message bubbles", o.compact) {
         to.compact = !o.compact;
     }

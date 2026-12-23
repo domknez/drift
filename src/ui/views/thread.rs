@@ -54,6 +54,7 @@ pub fn show(ui: &mut Ui, ws: &mut Workspace) {
             let authors = ws.authors();
             let private = ws.private_chats();
             let reminders = ws.reminders_here();
+            let previews = std::mem::take(&mut ws.previews);
             let mut view = conversation::View {
                 me: &me,
                 read_by: &[],
@@ -79,9 +80,13 @@ pub fn show(ui: &mut Ui, ws: &mut Workspace) {
                 compact: ws.options.compact,
                 // A channel's thread: Teams pins chats' messages.
                 pins: None,
+                previews: ws.options.link_previews.then_some(&previews),
+                wanted: Vec::new(),
             };
             action = conversation::list(ui, &mut ws.pictures, &thread, &mut view);
             ws.focus_scrolled |= view.scrolled;
+            let wanted = view.wanted;
+            conversation::want_previews(ws, previews, wanted);
         });
     });
     if let Some(action) = action {

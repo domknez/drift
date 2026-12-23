@@ -3,6 +3,7 @@
 //! a post links to its thread. Right-clicking a message reacts, replies or copies.
 
 use crate::model::event::{Event, What};
+use crate::model::preview::LinkPreview;
 use crate::model::{Conversation, Directory, Kind, Message, Picture, markdown, text, time};
 use crate::ui::pictures::Pictures;
 use crate::ui::style::icons::{self, Icon};
@@ -242,6 +243,7 @@ pub fn show(ui: &mut Ui, ws: &mut Workspace) {
             let recent_emoji = ws.recent_emoji.clone().unwrap_or_default();
             let pins: Vec<String> = ws.pinned.iter().map(|m| m.id.clone()).collect();
             let can_pin = ws.can_pin();
+            let previews = std::mem::take(&mut ws.previews);
             let mut view = View {
                 me: &me,
                 read_by: &read_by,
@@ -266,6 +268,8 @@ pub fn show(ui: &mut Ui, ws: &mut Workspace) {
                 reminders: &reminders,
                 compact: ws.options.compact,
                 pins: can_pin.then_some(pins.as_slice()),
+                previews: ws.options.link_previews.then_some(&previews),
+                wanted: Vec::new(),
             };
             let mut area = egui::ScrollArea::vertical().id_salt(("messages", &id)).stick_to_bottom(true).auto_shrink([false, false]);
             if let Some(y) = ws.scroll_to.take() {
@@ -324,6 +328,8 @@ pub fn show(ui: &mut Ui, ws: &mut Workspace) {
                 ws.focus_scrolled |= view.scrolled;
             }
             ws.new_scrolled |= view.new_scrolled;
+            let wanted = view.wanted;
+            want_previews(ws, previews, wanted);
         }
     }
     if let Some(action) = action {
@@ -886,6 +892,17 @@ fn floating_day(ui: &Ui, list: Rect, at: i64, since: f32) {
     painter.galley(pill.center() - galley.size() / 2.0, galley, p.dim.gamma_multiply(alpha));
 }
 
+/// The previews taken out for a list given back, and the links it showed without
+/// one asked for.
+pub fn want_previews(ws: &mut Workspace, previews: HashMap<String, Option<LinkPreview>>, wanted: Vec<String>) {
+    ws.previews = previews;
+    for url in wanted {
+        if !ws.previews.contains_key(&url) && !ws.previews_wanted.contains(&url) {
+            ws.previews_wanted.push(url);
+        }
+    }
+}
+
 /// `add` as wide as the list is, never wider: something in a message that can't
 /// wrap (a long address, a line of code) would widen what a scroll area holds, and
 /// with it the list, moving every bubble against its right edge.
@@ -945,6 +962,10 @@ pub struct View<'a> {
     pub compact: bool,
     /// The ids of the messages pinned, where messages can be pinned.
     pub pins: Option<&'a [String]>,
+    /// Links' previews by address, when they're shown.
+    pub previews: Option<&'a HashMap<String, Option<LinkPreview>>>,
+    /// Links shown whose previews aren't in yet (set by [`list`]).
+    pub wanted: Vec<String>,
 }
 
 /// Who has read a message of the user's (by name) and who hasn't yet, in a chat
@@ -1384,6 +1405,18 @@ pub fn bubble(
     ui.add_space(if first { 8.0 } else { 3.0 });
     let mut clicked = None;
     let mut clicked_profile: Option<egui::Pos2> = None;
+    // A link's preview under the text (not with a card or files: they say enough).
+    let previews = view.previews.filter(|_| m.card.is_none() && m.files.is_empty() && m.event.is_none());
+    let preview = previews.and_then(|previews| {
+        let url = crate::model::preview::first_link(&m.body)?;
+        match previews.get(&url) {
+            Some(preview) => preview.as_ref(),
+            None => {
+                view.wanted.push(url);
+                None
+            }
+        }
+    });
     // What goes inside the bubble: who and when (on the first), the text, a card.
     let mut content = |ui: &mut Ui| {
         ui.spacing_mut().item_spacing.y = 4.0;
@@ -1414,6 +1447,9 @@ pub fn bubble(
         widgets::set_jumbo(false);
         if let Some(card) = &m.card {
             widgets::card(ui, card);
+        }
+        if let Some(preview) = preview {
+            widgets::link_preview(ui, pictures, preview);
         }
         for file in &m.files {
             if widgets::file(ui, file) {

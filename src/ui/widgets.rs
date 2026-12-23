@@ -916,6 +916,67 @@ pub fn card(ui: &mut Ui, card: &Card) {
     }
 }
 
+/// A link's preview under its message: the site, the page's title and summary, and
+/// its picture, kept to the shape pages make them in (1.91:1) so that nothing moves
+/// when it comes. Clicking it opens the link.
+pub fn link_preview(ui: &mut Ui, pictures: &mut Pictures, preview: &crate::model::preview::LinkPreview) {
+    const WIDTH: f32 = 340.0;
+    let p = colors();
+    ui.add_space(2.0);
+    let inner = (WIDTH.min(ui.available_width()) - 24.0).max(80.0);
+    let lines = |ui: &Ui, text: &str, font: egui::FontId, color: Color32, rows: usize| {
+        let mut job = egui::text::LayoutJob::simple(text.to_string(), font, color, inner);
+        job.wrap.max_rows = rows;
+        ui.fonts_mut(|f| f.layout_job(job))
+    };
+    let response = Frame::new()
+        .fill(p.panel)
+        .corner_radius(CornerRadius::same(12))
+        .inner_margin(Margin::symmetric(12, 10))
+        .show(ui, |ui| {
+            ui.set_width(inner);
+            ui.spacing_mut().item_spacing.y = 3.0;
+            ui.label(RichText::new(&preview.site).font(ty::meta()).color(p.faint));
+            ui.add(egui::Label::new(lines(ui, &preview.title, ty::small_strong(), p.accent, 2)).selectable(false));
+            if !preview.description.is_empty() {
+                ui.add(egui::Label::new(lines(ui, &preview.description, ty::small(), p.dim, 3)).selectable(false));
+            }
+            // A picture that couldn't be read takes no room (it's room kept while it loads).
+            let picture = preview.image.as_ref().map(|src| Picture::Image(src.clone()));
+            let texture = picture.as_ref().and_then(|pic| pictures.get(pic));
+            if picture.as_ref().is_some_and(|pic| texture.is_some() || pictures.loading(pic)) {
+                ui.add_space(5.0);
+                let size = vec2(inner, (inner / 1.91).round());
+                let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+                match texture {
+                    Some(texture) => {
+                        // Cut to the shape, from the middle, as it would be cropped anyway.
+                        let natural = ui.ctx().tex_manager().read().meta(texture).map_or([1, 1], |m| m.size);
+                        let (w, h) = (natural[0].max(1) as f32, natural[1].max(1) as f32);
+                        let (aspect, shape) = (w / h, size.x / size.y);
+                        let uv = if aspect > shape {
+                            let cut = (1.0 - shape / aspect) / 2.0;
+                            Rect::from_min_max(pos2(cut, 0.0), pos2(1.0 - cut, 1.0))
+                        } else {
+                            let cut = (1.0 - aspect / shape) / 2.0;
+                            Rect::from_min_max(pos2(0.0, cut), pos2(1.0, 1.0 - cut))
+                        };
+                        egui::Image::new((texture, size)).uv(uv).corner_radius(8).paint_at(ui, rect);
+                    }
+                    None => {
+                        ui.painter().rect_filled(rect, CornerRadius::same(8), p.hover);
+                    }
+                }
+            }
+        })
+        .response;
+    let response = response.interact(Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(preview.url.as_str());
+    if response.clicked() {
+        ui.ctx().open_url(egui::OpenUrl::new_tab(&preview.url));
+    }
+    link_menu(&response, &preview.url);
+}
+
 /// A link's right-click menu: open it (a Teams one here), copy it, or open a Teams
 /// one in Teams on the web.
 pub fn link_menu(response: &Response, url: &str) {

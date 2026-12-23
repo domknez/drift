@@ -146,6 +146,86 @@ pub fn fetch(url: &str, headers: &[(&str, &str)]) -> Result<Vec<u8>> {
     response.into_body().with_config().limit(16 << 20).read_to_vec().map_err(|e| Error::Network(e.to_string()))
 }
 
+/// For pages anyone can read (a link's preview): no redirect followed blindly (each
+/// is checked like the first address), a short wait, a browser's own user agent.
+static PAGE_AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(10)))
+        .http_status_as_error(false)
+        .max_redirects(0)
+        .user_agent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+        .build()
+        .into()
+});
+
+/// The most of a page read for its preview (what's wanted is in its head).
+const PAGE_MAX: u64 = 1 << 20;
+
+/// A public web page's HTML (its first megabyte), and where it ended up after
+/// redirects. Only https, and only on public addresses: a link in a message never
+/// gets drift to knock on a machine of the user's own network.
+pub fn page(url: &str) -> Result<(String, String)> {
+    use std::io::Read;
+    let mut url = url.to_string();
+    for _ in 0..5 {
+        if !public(&url) {
+            return Err(Error::Service("not a public https address".into()));
+        }
+        let response =
+            PAGE_AGENT.get(&url).header("Accept", "text/html,application/xhtml+xml").call().map_err(|e| Error::Network(e.to_string()))?;
+        let status = response.status().as_u16();
+        if (300..400).contains(&status) {
+            let to = response.headers().get("location").and_then(|l| l.to_str().ok()).unwrap_or("");
+            url = url::Url::parse(&url).and_then(|u| u.join(to)).map_err(|e| Error::Service(e.to_string()))?.into();
+            continue;
+        }
+        if !(200..300).contains(&status) {
+            return Err(Error::Service(format!("HTTP {status}")));
+        }
+        let html = response.headers().get("content-type").and_then(|t| t.to_str().ok()).is_none_or(|t| t.contains("html"));
+        if !html {
+            return Err(Error::Service("not a page".into()));
+        }
+        let mut bytes = Vec::new();
+        response.into_body().into_reader().take(PAGE_MAX).read_to_end(&mut bytes).map_err(|e| Error::Network(e.to_string()))?;
+        return Ok((String::from_utf8_lossy(&bytes).into_owned(), url));
+    }
+    Err(Error::Service("too many redirects".into()))
+}
+
+/// Whether `url` is https on a host whose every address is public (not this
+/// machine, not a private or link-local network).
+pub fn public(url: &str) -> bool {
+    use std::net::{IpAddr, ToSocketAddrs};
+    let Ok(parsed) = url::Url::parse(url) else { return false };
+    if parsed.scheme() != "https" {
+        return false;
+    }
+    let Some(host) = parsed.host_str() else { return false };
+    let Ok(addresses) = (host.trim_start_matches('[').trim_end_matches(']'), parsed.port().unwrap_or(443)).to_socket_addrs() else {
+        return false;
+    };
+    let addresses: Vec<IpAddr> = addresses.map(|a| a.ip()).collect();
+    !addresses.is_empty()
+        && addresses.iter().all(|ip| match ip {
+            IpAddr::V4(v4) => {
+                let [a, b, ..] = v4.octets();
+                !(v4.is_private()
+                    || v4.is_loopback()
+                    || v4.is_link_local()
+                    || v4.is_unspecified()
+                    || v4.is_broadcast()
+                    || v4.is_documentation()
+                    || (a == 100 && (64..128).contains(&b)))
+            }
+            IpAddr::V6(v6) => {
+                let first = v6.segments()[0];
+                let mapped = v6.to_ipv4_mapped().is_some_and(|v4| v4.is_private() || v4.is_loopback() || v4.is_link_local());
+                !(v6.is_loopback() || v6.is_unspecified() || (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80 || mapped)
+            }
+        })
+}
+
 /// GET a file of any size straight into `to` (written whole or not at all). A
 /// refusal is the service's answer, not a sign-out: the file may just be out of reach.
 pub fn download(url: &str, headers: &[(&str, &str)], to: &std::path::Path) -> Result<()> {
@@ -214,6 +294,17 @@ pub fn decode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_public_https_addresses() {
+        assert!(!public("http://example.com"));
+        assert!(!public("https://127.0.0.1/x"));
+        assert!(!public("https://10.0.0.8"));
+        assert!(!public("https://192.168.1.1"));
+        assert!(!public("https://[::1]/"));
+        assert!(!public("https://169.254.169.254/latest"));
+        assert!(public("https://93.184.215.14/"));
+    }
 
     #[test]
     fn encodes_and_decodes() {

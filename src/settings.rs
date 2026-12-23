@@ -234,6 +234,8 @@ pub struct Options {
     pub format_bar: bool,
     /// `:)` and the like become emoji as they're typed.
     pub emoticons: bool,
+    /// A link in a message gets its page's title, description and picture under it.
+    pub link_previews: bool,
     /// No notifications from `quiet_from` to `quiet_to` (minutes past midnight, local
     /// time; overnight when `quiet_from` is the later one), nor at weekends with
     /// `quiet_weekends`.
@@ -286,6 +288,7 @@ impl Default for Options {
             enter_sends: true,
             markdown_hints: true,
             format_bar: false,
+            link_previews: true,
             emoticons: true,
             quiet_hours: false,
             quiet_from: 18 * 60,
@@ -387,6 +390,7 @@ impl Prefs {
                     enter_sends: get("send_with") != Some("cmd-enter"),
                     markdown_hints: flag("markdown_hints", d.markdown_hints),
                     format_bar: flag("format_bar", d.format_bar),
+                    link_previews: flag("link_previews", d.link_previews),
                     emoticons: flag("emoticons", d.emoticons),
                     quiet_hours: flag("quiet_hours", d.quiet_hours),
                     quiet_from: clock("quiet_from").unwrap_or(d.quiet_from),
@@ -455,7 +459,7 @@ impl Prefs {
         }
     }
 
-    fn values(&self) -> [(&'static str, String); 35] {
+    fn values(&self) -> [(&'static str, String); 36] {
         let flag = |on: bool| if on { "true" } else { "false" }.to_string();
         let clock = |m: u16| format!("{:02}:{:02}", m / 60, m % 60);
         let o = &self.options;
@@ -472,6 +476,7 @@ impl Prefs {
             ("emoticons", flag(o.emoticons)),
             ("format_bar", flag(o.format_bar)),
             ("hidden_tabs", hidden_tabs.join(",")),
+            ("link_previews", flag(o.link_previews)),
             ("list_previews", flag(o.list_previews)),
             ("markdown_hints", flag(o.markdown_hints)),
             ("notification_sound", flag(o.sound)),
@@ -531,7 +536,7 @@ fn merge(text: &str, changes: &[(&str, String)]) -> String {
 mod tests {
     use super::*;
 
-    const SAVED: &str = "accent=teal\naccepted=19:a_b@unq.gbl.spaces\nauto_update=false\nchannel_posts=false\ncompact=true\nconversation=19:abc@thread.v2\ndark_theme=slate\nemoticons=false\nfolded=meetings,team:19:t@thread.tacv2\nfollowing=19:prs@thread.tacv2\nformat_bar=true\nhidden=19:old@thread.v2|1793000000000\nhidden_tabs=teams,calendar\nkeywords=drift,release train\nlight_theme=cool\nlist_previews=false\nlist_width=360\nmarkdown_hints=false\nmentions_only=19:loud@thread.v2\nmuted=19:x@thread.v2,19:y\nnotification_sound=false\nnotification_text=false\nnotifications=false\npaused_until=1793000000000\nquiet_from=19:30\nquiet_hours=true\nquiet_to=07:00\nquiet_weekends=false\nrecent_emoji=yes,wave;0-weu-d1-abc\nrequests_seen=1793000000000\nsend_with=cmd-enter\nsidebar=rail\ntabs=19:abc@thread.v2,19:x@thread.v2\ntext_size=110\ntheme=light\n";
+    const SAVED: &str = "accent=teal\naccepted=19:a_b@unq.gbl.spaces\nauto_update=false\nchannel_posts=false\ncompact=true\nconversation=19:abc@thread.v2\ndark_theme=slate\nemoticons=false\nfolded=meetings,team:19:t@thread.tacv2\nfollowing=19:prs@thread.tacv2\nformat_bar=true\nhidden=19:old@thread.v2|1793000000000\nhidden_tabs=teams,calendar\nkeywords=drift,release train\nlight_theme=cool\nlink_previews=false\nlist_previews=false\nlist_width=360\nmarkdown_hints=false\nmentions_only=19:loud@thread.v2\nmuted=19:x@thread.v2,19:y\nnotification_sound=false\nnotification_text=false\nnotifications=false\npaused_until=1793000000000\nquiet_from=19:30\nquiet_hours=true\nquiet_to=07:00\nquiet_weekends=false\nrecent_emoji=yes,wave;0-weu-d1-abc\nrequests_seen=1793000000000\nsend_with=cmd-enter\nsidebar=rail\ntabs=19:abc@thread.v2,19:x@thread.v2\ntext_size=110\ntheme=light\n";
 
     #[test]
     fn reads_a_saved_file() {
@@ -549,7 +554,7 @@ mod tests {
         let o = p.options;
         assert!(o.activity_tab && !o.teams_tab && !o.calendar_tab);
         assert!(o.compact && !o.list_previews && !o.sound && !o.notification_text && !o.channel_posts);
-        assert!(!o.enter_sends && !o.markdown_hints && !o.emoticons && o.format_bar);
+        assert!(!o.enter_sends && !o.markdown_hints && !o.emoticons && o.format_bar && !o.link_previews);
         assert!(o.quiet_hours && !o.quiet_weekends);
         assert_eq!((o.quiet_from, o.quiet_to), (19 * 60 + 30, 7 * 60));
         assert_eq!(p.paused_until, Some(1793000000000));

@@ -225,6 +225,11 @@ pub struct Workspace {
     pub ringing: Option<Ringing>,
     /// The caller's sign-in address, for calling them back: the call's id with it.
     address_load: Load<(String, Option<String>), Error>,
+    /// Links' previews, by address (none: the page has none, or couldn't be read).
+    pub previews: HashMap<String, Option<crate::model::preview::LinkPreview>>,
+    /// Links whose previews are wanted, read one at a time.
+    pub previews_wanted: Vec<String>,
+    preview_load: Load<(String, Option<crate::model::preview::LinkPreview>), (String, Error)>,
     /// When the ring last sounded.
     rang_at: Option<Instant>,
     /// The keyboard shortcuts' sheet is open.
@@ -562,6 +567,9 @@ impl Workspace {
             settings: None,
             ringing: None,
             address_load: Load::Idle,
+            previews: HashMap::new(),
+            previews_wanted: Vec::new(),
+            preview_load: Load::Idle,
             rang_at: None,
             list_width: crate::ui::style::metrics::LIST_WIDTH,
             sidebar: crate::settings::Sidebar::Full,
@@ -2035,6 +2043,23 @@ impl Workspace {
                 Ok(found) => self.custom_emoji = found,
                 Err(e) => log_debug!("custom emoji: {e}"),
             }
+        }
+        match self.preview_load.take() {
+            Some(Ok((url, preview))) => {
+                self.previews.insert(url, preview);
+            }
+            Some(Err((url, e))) => {
+                log_debug!("a link's preview: {e}");
+                self.previews.insert(url, None);
+            }
+            None => {}
+        }
+        if !self.preview_load.is_running()
+            && let Some(url) = self.previews_wanted.pop()
+            && !self.previews.contains_key(&url)
+        {
+            let backend = self.backend.clone();
+            self.preview_load = Load::start(ctx, move || backend.link_preview(&url).map(|p| (url.clone(), p)).map_err(|e| (url, e)));
         }
         if let Some(result) = self.address_load.take() {
             match result {

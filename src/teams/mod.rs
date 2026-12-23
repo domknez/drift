@@ -7,7 +7,7 @@
 //! - [`parse`]: their JSON as `model` types
 
 pub mod auth;
-mod http;
+pub(crate) mod http;
 mod parse;
 pub mod shape;
 mod trouter;

@@ -92,6 +92,19 @@ pub trait Backend: Send + Sync {
     /// A picture's image file (JPEG or PNG).
     fn picture(&self, picture: &Picture) -> Result<Vec<u8>>;
 
+    /// What a public page says of itself, for a link's preview (none if it says
+    /// nothing, as a title at least). Read straight from the page, signed in nowhere.
+    fn link_preview(&self, url: &str) -> Result<Option<crate::model::preview::LinkPreview>> {
+        let (html, at) = crate::teams::http::page(url)?;
+        let mut preview = crate::model::preview::parse(&html, &at);
+        if let Some(p) = preview.as_mut() {
+            // Shown for the address in the message, wherever it led.
+            p.url = url.to_string();
+            p.image = p.image.take().filter(|i| crate::teams::http::public(i));
+        }
+        Ok(preview)
+    }
+
     /// Send a message to a conversation. For a channel reply, `conversation` is
     /// `<channel id>;messageid=<post id>`; for a new post, the channel id.
     fn send(&self, conversation: &str, message: &Outgoing) -> Result<()>;
