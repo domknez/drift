@@ -1732,6 +1732,14 @@ impl Workspace {
         }
     }
 
+    /// A message request refused, in drift: muted, and hidden for good (whatever they
+    /// write next), until shown again from the hidden ones.
+    pub fn block(&mut self, id: &str) {
+        self.set_muted(id, true);
+        self.set_hidden(id, true);
+        self.hidden.get_or_insert_default().insert(id.to_string(), i64::MAX);
+    }
+
     /// Mute a conversation in drift (no notifications, not counted unread), or unmute it.
     pub fn set_muted(&mut self, id: &str, muted: bool) {
         let set = self.muted_here.get_or_insert_default();
@@ -1774,7 +1782,7 @@ impl Workspace {
     }
 
     /// A message request answered: a chat like any other from now on.
-    fn accept(&mut self, id: &str) {
+    pub fn accept(&mut self, id: &str) {
         let Some(c) = self.directory.as_mut().and_then(|d| d.conversations.iter_mut().find(|c| c.id == id && c.request)) else {
             return;
         };

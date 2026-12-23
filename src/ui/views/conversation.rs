@@ -508,31 +508,60 @@ fn head(ui: &mut Ui, ws: &mut Workspace, rect: Rect, directory: &Directory, id: 
 const PIN_STRIP: f32 = 46.0;
 const REQUEST_STRIP: f32 = 54.0;
 
-/// A message request's strip: who wants to chat, and Teams to accept or block them
-/// (drift can't yet).
+/// A message request's strip: who wants to chat, and buttons to accept them (a chat
+/// like any other from then on) or block them (muted and hidden here for good). Teams
+/// itself is told neither: blocking them there too is in Teams.
 fn request_strip(ui: &mut Ui, ws: &mut Workspace, c: &Conversation, rect: Rect) {
     let p = colors();
     let inner = rect.shrink2(vec2(metrics::PAGE_PAD, 8.0));
     ui.painter().rect_filled(inner, CornerRadius::same(10), p.surface);
-    let button = Rect::from_min_size(pos2(inner.right() - 130.0, inner.center().y - 15.0), vec2(120.0, 30.0));
-    let b = ui.interact(button, ui.scope_id().with("request-open"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-    widgets::control(ui, &b, egui::Role::Button, "Open in Teams");
-    ui.painter().rect_filled(button, CornerRadius::same(8), if b.hovered() { p.accent } else { p.accent_fill });
-    ui.painter().text(button.center(), egui::Align2::CENTER_CENTER, "Open in Teams", ty::small_strong(), p.on_accent);
-    if b.clicked() {
-        ui.ctx().open_url(egui::OpenUrl::new_tab(format!("{}?web=1", super::list::link(ws, c))));
+    let mut right = inner.right() - 10.0;
+    let mut clicked = None;
+    for (label, primary) in [("Accept", true), ("Block", false), ("Open in Teams", false)] {
+        let galley = ui.painter().layout_no_wrap(label.to_string(), ty::small_strong(), p.text);
+        let button = Rect::from_min_size(pos2(right - galley.size().x - 28.0, inner.center().y - 15.0), vec2(galley.size().x + 28.0, 30.0));
+        right = button.left() - 6.0;
+        let b = ui.interact(button, ui.scope_id().with(("request", label)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        widgets::control(ui, &b, egui::Role::Button, label);
+        let (fill, fg) = match (primary, b.hovered()) {
+            (true, hovered) => (if hovered { p.accent } else { p.accent_fill }, p.on_accent),
+            (false, true) => (p.hover, p.text),
+            (false, false) => (p.panel, p.text),
+        };
+        ui.painter().rect(
+            button,
+            CornerRadius::same(8),
+            fill,
+            Stroke::new(1.0, if primary { fill } else { p.border }),
+            egui::StrokeKind::Inside,
+        );
+        ui.painter().galley(button.center() - galley.size() / 2.0, galley, fg);
+        if b.clicked() {
+            clicked = Some(label);
+        }
     }
-    let text = Rect::from_min_max(pos2(inner.left() + 14.0, inner.top()), pos2(button.left() - 12.0, inner.bottom()));
+    match clicked {
+        Some("Accept") => ws.accept(&c.id),
+        Some("Block") => ws.block(&c.id),
+        Some(_) => ui.ctx().open_url(egui::OpenUrl::new_tab(format!("{}?web=1", super::list::link(ws, c)))),
+        None => {}
+    }
+    let text = Rect::from_min_max(pos2(inner.left() + 14.0, inner.top()), pos2(right - 6.0, inner.bottom()));
     let mut t = ui.new_child(egui::UiBuilder::new().max_rect(text).layout(Layout::top_down(Align::Min)));
     t.spacing_mut().item_spacing.y = 0.0;
     t.add_space(4.0);
     let who = format!("{} wants to chat with you", c.title);
     t.add(egui::Label::new(RichText::new(who).font(ty::small_strong()).color(p.text)).truncate().selectable(false));
     t.add(
-        egui::Label::new(RichText::new("From outside your organisation. Accept or block them in Teams.").font(ty::meta()).color(p.dim))
-            .truncate()
-            .selectable(false),
-    );
+        egui::Label::new(
+            RichText::new("From outside your organisation. Block hides them in drift (Open in Teams to block them there).")
+                .font(ty::meta())
+                .color(p.dim),
+        )
+        .truncate()
+        .selectable(false),
+    )
+    .on_hover_text("Block hides and mutes the chat in drift. To block them in Teams as well, open the chat in Teams.");
 }
 /// How much of a pinned message its hover shows, in characters.
 const PIN_HOVER: usize = 400;
