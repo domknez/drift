@@ -257,6 +257,8 @@ pub struct Workspace {
     clicked: (Sender<String>, Receiver<String>),
     /// Reminders the user set on messages (None until the saved ones are in).
     pub reminders: Option<crate::reminders::Reminders>,
+    /// The messages the user saved.
+    pub saved: Option<crate::saved::Saved>,
     /// A reminder being set for a time the user picks, while its dialog is open.
     pub custom_reminder: Option<super::views::remind::Custom>,
     /// Someone's card, open over the window.
@@ -449,6 +451,8 @@ pub enum Chip {
     Unread,
     People,
     Meetings,
+    /// The messages the user saved, not conversations.
+    Saved,
 }
 
 /// What the workspace needs the app to do.
@@ -585,6 +589,7 @@ impl Workspace {
             seen_once: false,
             clicked: std::sync::mpsc::channel(),
             reminders: None,
+            saved: None,
             custom_reminder: None,
             card: None,
             profiles: HashMap::new(),
@@ -982,6 +987,36 @@ impl Workspace {
             place: c.filter(|_| !one_to_one).map(|c| c.title.clone()),
             text,
         });
+    }
+
+    /// Save a message of the open conversation (true), or take it off the saved.
+    pub fn save_message(&mut self, message: &Message, on: bool) {
+        let Some(conversation) = self.open.clone() else { return };
+        let place = self.directory.as_ref().and_then(|d| d.conversation(&conversation)).map(|c| c.title.clone()).unwrap_or_default();
+        let saved = self.saved.get_or_insert_default();
+        if !on {
+            saved.remove(&message.id);
+            return;
+        }
+        let mut text: String = text::said(&message.body).chars().take(300).collect();
+        if text.trim().is_empty() {
+            text = message.card.as_ref().map(|c| c.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| "A message".into());
+        }
+        saved.add(crate::saved::SavedMessage {
+            conversation,
+            message: message.id.clone(),
+            root: message.root.clone(),
+            author: message.author.name.clone(),
+            at: message.at,
+            text,
+            place,
+            saved_at: crate::model::time::now_ms(),
+        });
+    }
+
+    /// The ids of the messages saved.
+    pub fn saved_ids(&self) -> HashSet<String> {
+        self.saved.as_ref().map(crate::saved::Saved::ids).unwrap_or_default()
     }
 
     /// When each message of the open conversation is to be reminded of, by its id.

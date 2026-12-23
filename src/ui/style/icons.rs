@@ -69,6 +69,8 @@ pub enum Icon {
     Link,
     /// A bar beside lines: a quote.
     Quote,
+    /// A ribbon with a notch: a saved message.
+    Bookmark,
     /// Dots before lines: a bulleted list.
     Bullets,
     /// Numbers before lines: a numbered list.
@@ -254,6 +256,9 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             capsule((6.0, 18.0), (10.0, 14.0), 3.4);
             capsule((14.0, 10.0), (18.0, 6.0), 3.4);
             line(&[(9.5, 14.5), (14.5, 9.5)]);
+        }
+        Icon::Bookmark => {
+            line(&[(7.0, 20.0), (7.0, 5.0), (17.0, 5.0), (17.0, 20.0), (12.0, 15.5), (7.0, 20.0)]);
         }
         Icon::Quote => {
             line(&[(5.0, 5.0), (5.0, 19.0)]);

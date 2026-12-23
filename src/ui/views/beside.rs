@@ -69,6 +69,7 @@ pub fn show(ui: &mut Ui, ws: &mut Workspace) {
             let authors = ws.authors();
             let private = ws.private_chats();
             let reminders = ws.reminders_here();
+            let saved = ws.saved_ids();
             let custom_emoji = ws.custom_emoji.clone();
             let recent_emoji = ws.recent_emoji.clone().unwrap_or_default();
             let previews = std::mem::take(&mut ws.previews);
@@ -94,6 +95,7 @@ pub fn show(ui: &mut Ui, ws: &mut Workspace) {
                 authors: &authors,
                 private: &private,
                 reminders: &reminders,
+                saved: &saved,
                 compact: ws.options.compact,
                 pins: None,
                 previews: ws.options.link_previews.then_some(&previews),

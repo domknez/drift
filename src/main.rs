@@ -14,6 +14,7 @@ mod login;
 mod model;
 mod notify;
 mod reminders;
+mod saved;
 mod settings;
 mod teams;
 mod ui;

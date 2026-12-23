@@ -126,6 +126,19 @@ impl App {
                 });
             }
             workspace.reminders = Some(reminders);
+            // DRIFT_DEMO_SAVED=<message>,…: those saved; with a + first, the Saved list shown.
+            workspace.saved = Some(Default::default());
+            if let Ok(ids) = std::env::var("DRIFT_DEMO_SAVED") {
+                if ids.starts_with('+') {
+                    workspace.chip = crate::ui::workspace::Chip::Saved;
+                }
+                let messages = demo::Demo.messages(&open).unwrap_or_default();
+                for id in ids.trim_start_matches('+').split(',') {
+                    if let Some(m) = messages.iter().find(|m| m.id == id) {
+                        workspace.save_message(m, true);
+                    }
+                }
+            }
             // DRIFT_DEMO_REMIND_AT=<message>: picking when to be reminded of it.
             if let Ok(id) = std::env::var("DRIFT_DEMO_REMIND_AT")
                 && let Some(message) = demo::Demo.messages(&open).ok().and_then(|m| m.into_iter().find(|m| m.id == id))
@@ -351,6 +364,9 @@ impl eframe::App for App {
             // The saved reminders (not the demo's: it keeps its own in memory).
             if workspace.reminders.is_none() {
                 workspace.reminders = Some(if self.keep_drafts { crate::reminders::Reminders::load() } else { Default::default() });
+            }
+            if workspace.saved.is_none() {
+                workspace.saved = Some(if self.keep_drafts { crate::saved::Saved::load() } else { Default::default() });
             }
         }
         if let Screen::Signed(workspace) = &mut self.screen

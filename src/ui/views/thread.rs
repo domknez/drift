@@ -54,6 +54,7 @@ pub fn show(ui: &mut Ui, ws: &mut Workspace) {
             let authors = ws.authors();
             let private = ws.private_chats();
             let reminders = ws.reminders_here();
+            let saved = ws.saved_ids();
             let previews = std::mem::take(&mut ws.previews);
             let mut view = conversation::View {
                 me: &me,
@@ -77,6 +78,7 @@ pub fn show(ui: &mut Ui, ws: &mut Workspace) {
                 authors: &authors,
                 private: &private,
                 reminders: &reminders,
+                saved: &saved,
                 compact: ws.options.compact,
                 // A channel's thread: Teams pins chats' messages.
                 pins: None,

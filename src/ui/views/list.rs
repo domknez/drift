@@ -120,7 +120,7 @@ fn found_panel(ui: &mut Ui, ws: &mut Workspace, d: &Directory, full: Rect) {
                 text: crate::model::text::flatten(&m.body),
                 place: String::new(),
             };
-            if result_row(ui, &hit, &query, i == ws.find_index && ws.focus.as_deref() == Some(m.id.as_str())) {
+            if result_row(ui, &hit, &query, i == ws.find_index && ws.focus.as_deref() == Some(m.id.as_str())).clicked() {
                 show = Some(i);
             }
         }
@@ -339,9 +339,11 @@ fn chips(ui: &mut Ui, ws: &mut Workspace, at: egui::Pos2, right: f32) -> f32 {
             })
         })
     };
-    let marked = [false, unread(None), unread(Some(Kind::Chat)), unread(Some(Kind::Meeting))];
+    let marked = [false, unread(None), unread(Some(Kind::Chat)), unread(Some(Kind::Meeting)), false];
     for (i, (chip, label)) in
-        [(Chip::All, "All"), (Chip::Unread, "Unread"), (Chip::People, "People"), (Chip::Meetings, "Meetings")].into_iter().enumerate()
+        [(Chip::All, "All"), (Chip::Unread, "Unread"), (Chip::People, "People"), (Chip::Meetings, "Meetings"), (Chip::Saved, "Saved")]
+            .into_iter()
+            .enumerate()
     {
         let galley = ui.painter().layout_no_wrap(label.to_string(), ty::small_strong(), p.text);
         let width = galley.size().x + 22.0;
@@ -382,8 +384,12 @@ fn matches(ws: &Workspace, title: &str) -> bool {
 
 fn chats(ui: &mut Ui, ws: &mut Workspace, d: &Directory) {
     let chip = ws.chip;
+    if chip == Chip::Saved {
+        saved(ui, ws);
+        return;
+    }
     let fits = |c: &Conversation| match chip {
-        Chip::All => true,
+        Chip::All | Chip::Saved => true,
         Chip::Unread => c.unread,
         Chip::Meetings => c.kind == Kind::Meeting,
         Chip::People => c.kind == Kind::Chat,
@@ -644,6 +650,50 @@ fn meeting_row(ui: &mut Ui, ws: &mut Workspace, d: &Directory, m: &crate::model:
     }
 }
 
+/// The messages the user saved, the latest saved first (those matching what's typed
+/// in the search field): a click opens each where it was written, its menu takes it
+/// off the list.
+fn saved(ui: &mut Ui, ws: &mut Workspace) {
+    let list = ws.saved.as_ref().map(|s| s.list().to_vec()).unwrap_or_default();
+    let filter = ws.filter.trim().to_lowercase();
+    let fits = |s: &crate::saved::SavedMessage| {
+        filter.is_empty() || [&s.text, &s.author, &s.place].iter().any(|t| t.to_lowercase().contains(&filter))
+    };
+    let shown: Vec<_> = list.iter().filter(|s| fits(s)).collect();
+    if shown.is_empty() {
+        empty(ui, if list.is_empty() { "Nothing saved yet: Save message is in a message's menu." } else { "No saved messages match." });
+        return;
+    }
+    if !section(ui, ws, "saved", &format!("SAVED ({})", shown.len())) {
+        return;
+    }
+    for s in shown {
+        let hit = crate::model::SearchHit {
+            conversation: s.conversation.clone(),
+            message: s.message.clone(),
+            author: s.author.clone(),
+            at: s.at,
+            text: s.text.clone(),
+            place: s.place.clone(),
+        };
+        let selected = ws.focus.as_deref() == Some(s.message.as_str());
+        let response = result_row(ui, &hit, &filter, selected);
+        if response.clicked() {
+            ws.open_message(&s.conversation, Some(s.message.clone()), s.root.clone());
+        }
+        let mut remove = false;
+        response.context_menu(|ui| {
+            if ui.button("Remove from saved").clicked() {
+                remove = true;
+                ui.close();
+            }
+        });
+        if remove && let Some(saved) = ws.saved.as_mut() {
+            saved.remove(&s.message);
+        }
+    }
+}
+
 /// Messages found for what's typed in the search field.
 fn hits(ui: &mut Ui, ws: &mut Workspace) {
     let p = colors();
@@ -673,14 +723,13 @@ fn hits(ui: &mut Ui, ws: &mut Workspace) {
 /// A message found across conversations: a click opens it.
 fn hit_row(ui: &mut Ui, ws: &mut Workspace, hit: &crate::model::SearchHit, query: &str) {
     let selected = ws.focus.as_deref() == Some(hit.message.as_str());
-    if result_row(ui, hit, query, selected) {
+    if result_row(ui, hit, query, selected).clicked() {
         ws.open_message(&hit.conversation, Some(hit.message.clone()), None);
     }
 }
 
 /// A found message: who wrote it, the text with the query marked, where and when.
-/// True when clicked.
-fn result_row(ui: &mut Ui, hit: &crate::model::SearchHit, query: &str, selected: bool) -> bool {
+fn result_row(ui: &mut Ui, hit: &crate::model::SearchHit, query: &str, selected: bool) -> egui::Response {
     let p = colors();
     let (outer, response) = ui.allocate_exact_size(vec2(ui.available_width(), 66.0), Sense::click());
     let rect = Rect::from_min_size(outer.min + vec2(8.0, 1.0), vec2(outer.width() - 16.0, 64.0));
@@ -715,7 +764,7 @@ fn result_row(ui: &mut Ui, hit: &crate::model::SearchHit, query: &str, selected:
     if !hit.place.is_empty() {
         c.add(egui::Label::new(RichText::new(format!("in {}", hit.place)).font(ty::meta()).color(p.faint)).truncate().selectable(false));
     }
-    response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// The activity feed: who mentioned or answered you, and where.

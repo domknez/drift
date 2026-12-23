@@ -70,6 +70,8 @@ pub enum Action {
     Remind(Message, Option<i64>),
     /// Pick when to be reminded of a message.
     RemindAt(Message),
+    /// Save a message (true), or take it off the saved.
+    Save(Message, bool),
     /// Show someone's card (their id and name), where they were clicked.
     Profile(String, String, egui::Pos2),
 }
@@ -109,6 +111,7 @@ pub fn apply(ui: &Ui, ws: &mut Workspace, action: Action, reply: bool) {
         Action::Picture(what, url) => ws.picture(ui.ctx(), &url, what),
         Action::Remind(message, at) => ws.remind(&message, at),
         Action::RemindAt(message) => ws.custom_reminder = Some(super::remind::Custom::new(message)),
+        Action::Save(message, on) => ws.save_message(&message, on),
         Action::Profile(id, name, at) => super::profile::open(ui.ctx(), ws, &id, &name, at),
         Action::Download(file) => {
             let downloads = crate::ui::workspace::downloads_folder();
@@ -239,6 +242,7 @@ pub fn show(ui: &mut Ui, ws: &mut Workspace) {
             let authors = ws.authors();
             let private = ws.private_chats();
             let reminders = ws.reminders_here();
+            let saved = ws.saved_ids();
             let custom_emoji = ws.custom_emoji.clone();
             let recent_emoji = ws.recent_emoji.clone().unwrap_or_default();
             let pins: Vec<String> = ws.pinned.iter().map(|m| m.id.clone()).collect();
@@ -266,6 +270,7 @@ pub fn show(ui: &mut Ui, ws: &mut Workspace) {
                 authors: &authors,
                 private: &private,
                 reminders: &reminders,
+                saved: &saved,
                 compact: ws.options.compact,
                 pins: can_pin.then_some(pins.as_slice()),
                 previews: ws.options.link_previews.then_some(&previews),
@@ -958,6 +963,8 @@ pub struct View<'a> {
     pub private: &'a HashMap<String, String>,
     /// When the user is to be reminded of a message, by its id.
     pub reminders: &'a HashMap<String, i64>,
+    /// The ids of the messages the user saved.
+    pub saved: &'a std::collections::HashSet<String>,
     /// Smaller bubbles (the user's setting).
     pub compact: bool,
     /// The ids of the messages pinned, where messages can be pinned.
@@ -1309,6 +1316,11 @@ fn message_menu(ui: &mut Ui, m: &Message, mine: bool, thread: bool, view: &View,
         ui.close();
     }
     remind_menu(ui, m, view, action);
+    let saved = view.saved.contains(&m.id);
+    if !m.sending && ui.button(if saved { "Remove from saved" } else { "Save message" }).clicked() {
+        *action = Some(Action::Save(m.clone(), !saved));
+        ui.close();
+    }
     if let Some(pins) = view.pins {
         let pinned = pins.contains(&m.id);
         if ui.button(if pinned { "Unpin" } else { "Pin" }).clicked() {
@@ -1455,6 +1467,13 @@ pub fn bubble(
             if widgets::file(ui, file) {
                 clicked = Some(widgets::Clicked::Download(file.clone()));
             }
+        }
+        if view.saved.contains(&m.id) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                widgets::icon(ui, Icon::Bookmark, 12.0, p.accent);
+                ui.label(RichText::new("Saved").font(ty::meta()).color(p.accent));
+            });
         }
         if let Some(at) = view.reminders.get(&m.id) {
             ui.horizontal(|ui| {
