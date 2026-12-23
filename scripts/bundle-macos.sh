@@ -1,7 +1,8 @@
 #!/bin/sh
 # Build dist/drift.app for this Mac: the release binary, the icon, and an identity of
 # its own (io.github.domknez.drift), which macOS needs to show drift's notifications.
-# The app is signed ad hoc; macOS asks once before opening it.
+# The app is signed ad hoc (macOS asks once before opening it), or with a Developer ID
+# for notarizing when DRIFT_SIGN_IDENTITY names one in the keychain.
 #
 # DRIFT_BINARY=<path> bundles that binary instead of building one (the release
 # workflow's universal build).
@@ -46,5 +47,10 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-codesign --force --sign - "$app"
+if [ -n "${DRIFT_SIGN_IDENTITY:-}" ]; then
+  # Notarizing wants the hardened runtime and a secure timestamp.
+  codesign --force --options runtime --timestamp --sign "$DRIFT_SIGN_IDENTITY" "$app"
+else
+  codesign --force --sign - "$app"
+fi
 echo "$app"

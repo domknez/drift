@@ -81,6 +81,8 @@ jobs:
     needs: tag
     if: needs.tag.outputs.tag != ''
     uses: ./.github/workflows/release.yml
+    # Apple's, for signing and notarizing the macOS app (when the repository has them).
+    secrets: inherit
     with:
       tag: ${{ needs.tag.outputs.tag }}
     permissions:

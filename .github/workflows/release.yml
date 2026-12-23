@@ -36,6 +36,9 @@ jobs:
           - { name: linux-x86_64, os: ubuntu-22.04 }
           - { name: windows-x86_64, os: windows-latest }
     runs-on: ${{ matrix.os }}
+    env:
+      # Whether there's a certificate to sign with (not the secret itself).
+      SIGNING: ${{ secrets.MACOS_CERTIFICATE != '' }}
     defaults:
       run:
         shell: bash
@@ -58,10 +61,36 @@ jobs:
           ./scripts/set-version.sh "$TAG"
           echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
 
+      # Signed with a Developer ID and notarized when the repository has Apple's
+      # secrets (MACOS_CERTIFICATE: the .p12 in base64, MACOS_CERTIFICATE_PASSWORD,
+      # APPLE_ID, APPLE_TEAM_ID, APPLE_APP_PASSWORD: an app-specific password);
+      # without them, signed ad hoc as before.
+      - name: Signing certificate (macOS)
+        if: runner.os == 'macOS' && env.SIGNING == 'true'
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password=$(openssl rand -hex 16)
+          echo "$MACOS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/certificate.p12"
+          identity=$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(Developer ID Application:.*\)"/\1/p' | head -1)
+          [ -n "$identity" ] || { echo "No Developer ID Application identity in the certificate"; exit 1; }
+          echo "DRIFT_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
       - name: Build (macOS, for Apple silicon, Intel and both in one app)
         if: runner.os == 'macOS'
         env:
           MACOSX_DEPLOYMENT_TARGET: '11.0'
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
           cargo build --release --locked --target aarch64-apple-darwin
           cargo build --release --locked --target x86_64-apple-darwin
@@ -74,7 +103,15 @@ jobs:
             name=${build%%:*}
             [ "$name" = aarch64 ] && name=arm64
             DRIFT_BINARY="${build#*:}/drift" ./scripts/bundle-macos.sh
-            ditto -c -k --keepParent dist/drift.app "out/drift-$VERSION-macos-$name.zip"
+            zip="out/drift-$VERSION-macos-$name.zip"
+            ditto -c -k --keepParent dist/drift.app "$zip"
+            if [ -n "${DRIFT_SIGN_IDENTITY:-}" ] && [ -n "$APPLE_ID" ]; then
+              # Apple checks it; its ticket is stapled to the app, zipped again with it.
+              xcrun notarytool submit "$zip" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
+              xcrun stapler staple dist/drift.app
+              rm "$zip"
+              ditto -c -k --keepParent dist/drift.app "$zip"
+            fi
           done
       - name: Build (Linux)
         if: runner.os == 'Linux'
@@ -111,7 +148,12 @@ jobs:
           path: out
           merge-multiple: true
       - name: Release notes
+        env:
+          # Without Apple's secrets the app is signed ad hoc, and macOS stops it the first time.
+          SIGNED: ${{ secrets.MACOS_CERTIFICATE != '' }}
         run: |
+          NOTARIZED=" It isn't notarized: open it the first time with right-click → Open, or run \`xattr -dr com.apple.quarantine /Applications/drift.app\`."
+          if [ "$SIGNED" = true ]; then NOTARIZED=""; fi
           # What changed since the version before this one.
           previous=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=v:refname | grep -B1 -x "$TAG" | grep -vx "$TAG" || true)
           {
@@ -125,7 +167,7 @@ jobs:
             echo
             echo "### Install"
             echo
-            echo "- **macOS**: unzip \`drift-${TAG#v}-macos-universal.zip\` (Apple silicon and Intel; or the smaller \`-macos-arm64\` for Apple silicon, \`-macos-x86_64\` for Intel) and drag \`drift.app\` to Applications. It isn't notarized yet: open it the first time with right-click → Open, or run \`xattr -dr com.apple.quarantine /Applications/drift.app\`."
+            echo "- **macOS**: unzip \`drift-${TAG#v}-macos-universal.zip\` (Apple silicon and Intel; or the smaller \`-macos-arm64\` for Apple silicon, \`-macos-x86_64\` for Intel) and drag \`drift.app\` to Applications.$NOTARIZED"
             echo "- **Linux** (x86_64): unpack the \`.tar.gz\` and run \`drift\`; it needs GTK 3, WebKitGTK 4.1 and D-Bus."
             echo "- **Windows** (x86_64): unzip and run \`drift.exe\`."
           } > notes.md
