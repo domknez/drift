@@ -408,9 +408,18 @@ impl Backend for Demo {
                 None,
                 vec![],
             ),
-            // A bot's card with lines of prose, wrapped as they come.
             message(
                 "1007",
+                None,
+                "tomas",
+                today(10, 50),
+                "<p>The fix, for the record:</p><pre><code>// Send the rule once, scheduled or not.\nfn trigger_rule(rule: &amp;Rule) -&gt; Result&lt;(), Error&gt; {\n    if rule.schedule.is_none() {\n        return send(rule, \"manual\", 1);\n    }\n    Ok(())\n}</code></pre>",
+                None,
+                vec![],
+            ),
+            // A bot's card with lines of prose, wrapped as they come.
+            message(
+                "1008",
                 None,
                 "billy",
                 today(11, 0),

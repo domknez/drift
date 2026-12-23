@@ -449,7 +449,7 @@ pub fn blocks(
                         ui.set_width(ui.available_width());
                         // Long lines wrap: a sideways scroll area inside the scrolling list
                         // flips its scroll bar every frame, and the whole list flickers.
-                        ui.add(egui::Label::new(RichText::new(code).font(ty::code()).color(p.text)).wrap());
+                        ui.add(egui::Label::new(highlighted(code)).wrap());
                     },
                 );
             }
@@ -462,6 +462,29 @@ pub fn blocks(
         }
     }
     clicked
+}
+
+/// Code in its colours: keywords in the accent, strings, numbers and type names in
+/// theirs, comments faint and slanted.
+fn highlighted(code: &str) -> egui::text::LayoutJob {
+    use crate::model::highlight::{Kind, spans};
+    let p = colors();
+    let [string, number, type_name] = p.syntax;
+    let mut job = egui::text::LayoutJob::default();
+    for (range, kind) in spans(code) {
+        let color = match kind {
+            Kind::Plain => p.text,
+            Kind::Keyword => p.accent,
+            Kind::String => string,
+            Kind::Number => number,
+            Kind::Type => type_name,
+            Kind::Comment => p.faint,
+        };
+        let mut format = egui::TextFormat::simple(ty::code(), color);
+        format.italics = kind == Kind::Comment;
+        job.append(&code[range], 0.0, format);
+    }
+    job
 }
 
 /// A picture in a message, at most this wide, its corners rounded; a soft placeholder

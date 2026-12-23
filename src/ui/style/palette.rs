@@ -33,6 +33,8 @@ pub struct Palette {
     /// Behind inline code.
     pub code: Color32,
     pub danger: Color32,
+    /// Code's strings, numbers and type names.
+    pub syntax: [Color32; 3],
 }
 
 const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
@@ -178,6 +180,11 @@ fn palette(base: &Base, accent: Accent) -> Palette {
         on_accent: rgb(0xff, 0xff, 0xff),
         code: base.code,
         danger: base.danger,
+        syntax: if base.dark {
+            [rgb(0x9b, 0xd1, 0x84), rgb(0xf0, 0xa8, 0x6a), rgb(0x6c, 0xc4, 0xd6)]
+        } else {
+            [rgb(0x2e, 0x7d, 0x32), rgb(0xb0, 0x58, 0x00), rgb(0x0b, 0x74, 0x8a)]
+        },
     }
 }
 
