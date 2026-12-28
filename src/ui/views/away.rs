@@ -326,10 +326,13 @@ fn when(ui: &mut Ui, label: &str, salt: &str, at: &mut (i64, String), now: i64) 
         if step(ui, "‹", at.0 > -DAYS_BACK) {
             at.0 -= 1;
         }
-        let (field, _) = ui.allocate_exact_size(vec2(220.0, 30.0), egui::Sense::hover());
-        ui.painter().rect(field, CornerRadius::same(8), p.surface, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+        let (rect, field) = ui.allocate_exact_size(vec2(220.0, 30.0), egui::Sense::click());
+        let border = if field.hovered() { p.accent } else { p.border };
+        ui.painter().rect(rect, CornerRadius::same(8), p.surface, Stroke::new(1.0, border), egui::StrokeKind::Inside);
         let day = if at.0 < 0 { format!("{} days ago", -at.0) } else { time::day_ahead(now, at.0) };
-        ui.painter().text(field.center(), egui::Align2::CENTER_CENTER, day, ty::small(), p.text);
+        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, day, ty::small(), p.text);
+        let field = field.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Pick a day");
+        calendar(ui, &field, salt, &mut at.0, now);
         if step(ui, "›", at.0 < DAYS_AHEAD) {
             at.0 += 1;
         }
@@ -342,6 +345,99 @@ fn when(ui: &mut Ui, label: &str, salt: &str, at: &mut (i64, String), now: i64) 
                 .margin(Margin::symmetric(8, 6)),
         );
     });
+}
+
+/// A month to pick a day from, under the day clicked: ‹ › through the months,
+/// today marked, the day chosen filled, days out of reach greyed.
+fn calendar(ui: &mut Ui, field: &egui::Response, salt: &str, day: &mut i64, now: i64) {
+    let p = colors();
+    let today = time::day_number(now);
+    let shown_id = field.id.with(("away-month", salt));
+    // The month shown starts as the chosen day's, each time it opens.
+    if field.clicked() {
+        let (year, month, _) = time::date_of(today + *day);
+        ui.ctx().data_mut(|d| d.insert_temp(shown_id, (year, month)));
+    }
+    let frame = Frame::new()
+        .fill(p.panel)
+        .stroke(Stroke::new(1.0, p.line))
+        .corner_radius(CornerRadius::same(12))
+        .inner_margin(Margin::same(12))
+        .shadow(ui.style().visuals.popup_shadow);
+    let mut popup = egui::Popup::menu(field);
+    if salt == "away-end" && std::env::var("DRIFT_DEMO_AWAY").as_deref() == Ok("calendar") {
+        popup = popup.open_memory(egui::SetOpenCommand::Bool(true));
+    }
+    popup.align(egui::RectAlign::BOTTOM_START).gap(4.0).frame(frame).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(
+        |ui| {
+            let (mut year, mut month) = ui.ctx().data(|d| d.get_temp::<(i64, u32)>(shown_id)).unwrap_or_else(|| {
+                let (y, m, _) = time::date_of(today + *day);
+                (y, m)
+            });
+            let first = time::date_number(year, month, 1);
+            let next = if month == 12 { time::date_number(year + 1, 1, 1) } else { time::date_number(year, month + 1, 1) };
+            let (low, high) = (today - DAYS_BACK, today + DAYS_AHEAD);
+            const CELL: egui::Vec2 = vec2(36.0, 30.0);
+            ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
+            ui.horizontal(|ui| {
+                ui.set_width(CELL.x * 7.0 + 12.0);
+                let arrow = |ui: &mut Ui, text: &str, enabled: bool| {
+                    ui.add_enabled(enabled, egui::Button::new(RichText::new(text).font(ty::body_strong())).frame(false).min_size(CELL))
+                        .clicked()
+                };
+                if arrow(ui, "‹", first > low) {
+                    (year, month) = if month == 1 { (year - 1, 12) } else { (year, month - 1) };
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if arrow(ui, "›", next <= high) {
+                        (year, month) = if month == 12 { (year + 1, 1) } else { (year, month + 1) };
+                    }
+                    ui.centered_and_justified(|ui| {
+                        ui.label(RichText::new(time::month_title(year, month)).font(ty::body_strong()).color(p.text));
+                    });
+                });
+            });
+            ui.ctx().data_mut(|d| d.insert_temp(shown_id, (year, month)));
+            ui.horizontal(|ui| {
+                for name in ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"] {
+                    ui.add_sized(CELL, egui::Label::new(RichText::new(name).font(ty::small()).color(p.faint)));
+                }
+            });
+            // Monday first: 1970-01-01, day 0, was a Thursday.
+            let lead = (first + 3).rem_euclid(7);
+            let mut d = first - lead;
+            while d < next {
+                ui.horizontal(|ui| {
+                    for _ in 0..7 {
+                        if d < first || d >= next {
+                            ui.allocate_exact_size(CELL, egui::Sense::hover());
+                        } else {
+                            let chosen = d == today + *day;
+                            let color = if chosen {
+                                p.on_accent
+                            } else if d == today {
+                                p.accent
+                            } else {
+                                p.text
+                            };
+                            let font = if chosen || d == today { ty::small_strong() } else { ty::small() };
+                            let label = RichText::new(time::date_of(d).2.to_string()).font(font).color(color);
+                            let button = egui::Button::new(label)
+                                .min_size(CELL)
+                                .corner_radius(CornerRadius::same(8))
+                                .frame_when_inactive(chosen)
+                                .fill(if chosen { p.accent_fill } else { egui::Color32::TRANSPARENT });
+                            if ui.add_enabled((low..=high).contains(&d), button).clicked() {
+                                *day = d - today;
+                                ui.close();
+                            }
+                        }
+                        d += 1;
+                    }
+                });
+            }
+        },
+    );
 }
 
 fn text_box(ui: &mut Ui, text: &mut String, hint: &str) {

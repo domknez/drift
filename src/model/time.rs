@@ -201,6 +201,22 @@ pub fn day_ahead(now: i64, days: i64) -> String {
     }
 }
 
+/// A calendar date as a day number (days since 1970-01-01), as `day_number` gives.
+pub fn date_number(year: i64, month: u32, day: u32) -> i64 {
+    days_from_civil(year, month, day)
+}
+
+/// A day number as its calendar year, month and day.
+pub fn date_of(day: i64) -> (i64, u32, u32) {
+    let c = civil(day * 86_400);
+    (c.year, c.month, c.day)
+}
+
+/// `January 2027`.
+pub fn month_title(year: i64, month: u32) -> String {
+    format!("{} {year}", month_full(month))
+}
+
 /// `hour`:00 local time next Monday (a week on, when `now` is a Monday).
 pub fn next_monday_at(now: i64, hour: i64) -> i64 {
     // 1970-01-01 was a Thursday: day 4 was a Monday.
