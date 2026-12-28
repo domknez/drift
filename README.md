@@ -59,6 +59,8 @@ a fraction of the memory the official app keeps busy doing nothing.
 - **Link previews:** a link in a message gets its page's title, summary and picture under
   it, read by drift straight from public https pages (never one on your own network);
   off in Settings. Code blocks come in colour
+- **Links open where you want:** in your desktop's default browser, or one set in Settings
+  (a command, e.g. a browser's work profile)
 - **Activity:** who mentioned you or replied, what they wrote and where; a click
   opens that very message, marked (in its thread if it's a reply)
 - **Notifications** for new messages in your chats and meeting chats, and for mentions

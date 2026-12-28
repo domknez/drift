@@ -343,6 +343,9 @@ pub struct Prefs {
     pub paused_until: Option<i64>,
     /// The newest message request seen (Unix ms): one newer marks the section.
     pub requests_seen: i64,
+    /// The command links open with (the link added at the end, or where `%s` is);
+    /// empty for the system's default browser.
+    pub browser: String,
     /// The settings file changes are saved to; None keeps them in memory.
     file: Option<PathBuf>,
 }
@@ -367,6 +370,7 @@ impl Prefs {
             list_width: get("list_width").and_then(|v| v.parse().ok()),
             sidebar: get("sidebar").and_then(Sidebar::from_key).unwrap_or_default(),
             conversation: get("conversation").map(str::to_string),
+            browser: get("browser").unwrap_or_default().to_string(),
             notifications: get("notifications") != Some("false"),
             auto_update: get("auto_update") != Some("false"),
             options: {
@@ -459,7 +463,7 @@ impl Prefs {
         }
     }
 
-    fn values(&self) -> [(&'static str, String); 36] {
+    fn values(&self) -> [(&'static str, String); 37] {
         let flag = |on: bool| if on { "true" } else { "false" }.to_string();
         let clock = |m: u16| format!("{:02}:{:02}", m / 60, m % 60);
         let o = &self.options;
@@ -470,6 +474,7 @@ impl Prefs {
             .collect();
         [
             ("accent", self.accent.key().into()),
+            ("browser", self.browser.clone()),
             ("auto_update", if self.auto_update { "true" } else { "false" }.into()),
             ("channel_posts", flag(o.channel_posts)),
             ("compact", flag(o.compact)),
@@ -536,7 +541,7 @@ fn merge(text: &str, changes: &[(&str, String)]) -> String {
 mod tests {
     use super::*;
 
-    const SAVED: &str = "accent=teal\naccepted=19:a_b@unq.gbl.spaces\nauto_update=false\nchannel_posts=false\ncompact=true\nconversation=19:abc@thread.v2\ndark_theme=slate\nemoticons=false\nfolded=meetings,team:19:t@thread.tacv2\nfollowing=19:prs@thread.tacv2\nformat_bar=true\nhidden=19:old@thread.v2|1793000000000\nhidden_tabs=teams,calendar\nkeywords=drift,release train\nlight_theme=cool\nlink_previews=false\nlist_previews=false\nlist_width=360\nmarkdown_hints=false\nmentions_only=19:loud@thread.v2\nmuted=19:x@thread.v2,19:y\nnotification_sound=false\nnotification_text=false\nnotifications=false\npaused_until=1793000000000\nquiet_from=19:30\nquiet_hours=true\nquiet_to=07:00\nquiet_weekends=false\nrecent_emoji=yes,wave;0-weu-d1-abc\nrequests_seen=1793000000000\nsend_with=cmd-enter\nsidebar=rail\ntabs=19:abc@thread.v2,19:x@thread.v2\ntext_size=110\ntheme=light\n";
+    const SAVED: &str = "accent=teal\naccepted=19:a_b@unq.gbl.spaces\nauto_update=false\nbrowser=google-chrome --profile-directory=\"Profile 1\"\nchannel_posts=false\ncompact=true\nconversation=19:abc@thread.v2\ndark_theme=slate\nemoticons=false\nfolded=meetings,team:19:t@thread.tacv2\nfollowing=19:prs@thread.tacv2\nformat_bar=true\nhidden=19:old@thread.v2|1793000000000\nhidden_tabs=teams,calendar\nkeywords=drift,release train\nlight_theme=cool\nlink_previews=false\nlist_previews=false\nlist_width=360\nmarkdown_hints=false\nmentions_only=19:loud@thread.v2\nmuted=19:x@thread.v2,19:y\nnotification_sound=false\nnotification_text=false\nnotifications=false\npaused_until=1793000000000\nquiet_from=19:30\nquiet_hours=true\nquiet_to=07:00\nquiet_weekends=false\nrecent_emoji=yes,wave;0-weu-d1-abc\nrequests_seen=1793000000000\nsend_with=cmd-enter\nsidebar=rail\ntabs=19:abc@thread.v2,19:x@thread.v2\ntext_size=110\ntheme=light\n";
 
     #[test]
     fn reads_a_saved_file() {
@@ -547,6 +552,7 @@ mod tests {
         assert_eq!(p.following, ["19:prs@thread.tacv2"]);
         assert_eq!(p.accepted, ["19:a_b@unq.gbl.spaces"]);
         assert_eq!(p.keywords, ["drift", "release train"]);
+        assert_eq!(p.browser, r#"google-chrome --profile-directory="Profile 1""#);
         assert_eq!(p.mentions_only, ["19:loud@thread.v2"]);
         assert_eq!((p.light_theme, p.dark_theme, p.accent, p.text_size), (Theme::Cool, Theme::Slate, Accent::Teal, 110));
         assert_eq!(p.list_width, Some(360));

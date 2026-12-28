@@ -6,6 +6,7 @@
 #[macro_use]
 mod log;
 mod backend;
+mod browser;
 mod credentials;
 mod demo;
 mod icon;

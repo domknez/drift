@@ -76,6 +76,8 @@ pub enum Request {
     Pause(Option<i64>),
     /// The words that notify wherever they're written.
     Keywords(Vec<String>),
+    /// The command links open with (empty for the system's default browser).
+    Browser(String),
     /// Turn updating automatically on or off.
     AutoUpdate(bool),
     CheckForUpdates,
@@ -315,6 +317,7 @@ impl App {
             Request::Options(options) => self.prefs.update(|p| p.options = options),
             Request::Pause(until) => self.prefs.update(|p| p.paused_until = until),
             Request::Keywords(words) => self.prefs.update(|p| p.keywords = words),
+            Request::Browser(with) => self.prefs.update(|p| p.browser = with),
             Request::AutoUpdate(on) => {
                 self.updates.auto = on;
                 self.prefs.update(|p| p.auto_update = on);
@@ -361,6 +364,9 @@ impl eframe::App for App {
             if workspace.keywords != self.prefs.keywords {
                 workspace.keywords = self.prefs.keywords.clone();
             }
+            if workspace.browser != self.prefs.browser {
+                workspace.browser = self.prefs.browser.clone();
+            }
             // The saved reminders (not the demo's: it keeps its own in memory).
             if workspace.reminders.is_none() {
                 workspace.reminders = Some(if self.keep_drafts { crate::reminders::Reminders::load() } else { Default::default() });
@@ -406,6 +412,9 @@ impl eframe::App for App {
                 workspace.paused_until = self.prefs.paused_until;
                 if workspace.keywords != self.prefs.keywords {
                     workspace.keywords = self.prefs.keywords.clone();
+                }
+                if workspace.browser != self.prefs.browser {
+                    workspace.browser = self.prefs.browser.clone();
                 }
                 if workspace.muted_here.is_none() {
                     workspace.muted_here = Some(self.prefs.muted.iter().cloned().collect());
@@ -574,6 +583,15 @@ impl eframe::App for App {
         if let Some(request) = request {
             self.handle(&ctx, request);
         }
+        // The links left for a browser open in the one set in Settings (on Linux, by
+        // default, the desktop's); eframe's opener takes the rest.
+        let browser = &self.prefs.browser;
+        ctx.output_mut(|o| {
+            o.commands.retain(|c| match c {
+                egui::OutputCommand::OpenUrl(open) => !crate::browser::open(&open.url, browser),
+                _ => true,
+            });
+        });
         self.capture(&ctx);
     }
 }

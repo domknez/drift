@@ -250,6 +250,8 @@ pub struct Workspace {
     pub paused_until: Option<i64>,
     /// Words that notify wherever they're written, from Settings.
     pub keywords: Vec<String>,
+    /// The command links open with, from Settings (empty for the system's browser).
+    pub browser: String,
     /// The newest message seen in each conversation (notifications are for newer ones).
     seen: HashMap<String, i64>,
     seen_once: bool,
@@ -585,6 +587,7 @@ impl Workspace {
             options: Default::default(),
             paused_until: None,
             keywords: Vec::new(),
+            browser: String::new(),
             seen: HashMap::new(),
             seen_once: false,
             clicked: std::sync::mpsc::channel(),

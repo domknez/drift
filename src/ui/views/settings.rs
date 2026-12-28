@@ -103,7 +103,7 @@ pub fn show(ctx: &egui::Context, ws: &mut Workspace, look: Look, updates: &Updat
                         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                         request = match page {
                             Page::Appearance => appearance(ui, look),
-                            Page::Layout => layout(ui, ws.options),
+                            Page::Layout => layout(ui, ws),
                             Page::Notifications => notifications(ui, ws),
                             Page::Composer => composer(ui, ctx, ws.options),
                             Page::Updates => updates_page(ui, updates),
@@ -210,8 +210,9 @@ fn appearance(ui: &mut Ui, look: Look) -> Option<Request> {
     request
 }
 
-/// The tabs in the top bar, and how the list looks.
-fn layout(ui: &mut Ui, o: Options) -> Option<Request> {
+/// The tabs in the top bar, how the list looks, and where links open.
+fn layout(ui: &mut Ui, ws: &Workspace) -> Option<Request> {
+    let o = ws.options;
     let mut to = o;
     menu_label(ui, "Tabs in the top bar");
     note(ui, "Chats always shows. A tab turned off is hidden, and its channels don't count on the Dock icon.");
@@ -236,8 +237,25 @@ fn layout(ui: &mut Ui, o: Options) -> Option<Request> {
     if switch_row(ui, "Compact", "Tighter rows in the list, smaller message bubbles", o.compact) {
         to.compact = !o.compact;
     }
+    ui.add_space(8.0);
+    divider(ui);
+    menu_label(ui, "Open links with");
+    let browser = text_line(ui, "browser", ws.browser.clone(), "The system's default browser").map(|t| t.trim().to_string());
+    note(ui, BROWSER_NOTE);
+    if let Some(with) = browser.filter(|b| *b != ws.browser) {
+        return Some(Request::Browser(with));
+    }
     (to != o).then_some(Request::Options(to))
 }
+
+/// How to name a browser to open links with, with one for this system.
+const BROWSER_NOTE: &str = if cfg!(target_os = "macos") {
+    "Empty for the default. Or a command, the link added at the end (or put where %s is): open -a \"Google Chrome\""
+} else if cfg!(windows) {
+    "Empty for the default. Or a command, the link added at the end (or put where %s is): \"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe\" --profile-directory=\"Profile 1\""
+} else {
+    "Empty for the desktop's default (xdg-open). Or a command, the link added at the end (or put where %s is): google-chrome --profile-directory=\"Profile 1\""
+};
 
 /// Whether, how and about what drift notifies.
 fn notifications(ui: &mut Ui, ws: &Workspace) -> Option<Request> {
@@ -330,15 +348,23 @@ fn notifications(ui: &mut Ui, ws: &Workspace) -> Option<Request> {
 /// The keywords as a line to edit, saved when it's left (or Enter): the new ones if
 /// they changed.
 fn keywords(ui: &mut Ui, saved: &[String]) -> Option<Vec<String>> {
-    let id = ui.make_persistent_id("keywords");
-    let mut text = ui.data_mut(|d| d.get_temp::<String>(id)).unwrap_or_else(|| saved.join(", "));
+    let text = text_line(ui, "keywords", saved.join(", "), "drift, release, your name")?;
+    let words: Vec<String> = text.split(',').map(str::trim).filter(|w| !w.is_empty()).map(str::to_string).collect();
+    (words != saved).then_some(words)
+}
+
+/// A line of text to edit, starting from `saved`: what's typed once it's left (or
+/// Enter), kept aside while it's being typed.
+fn text_line(ui: &mut Ui, key: &str, saved: String, hint: &str) -> Option<String> {
+    let id = ui.make_persistent_id(key);
+    let mut text = ui.data_mut(|d| d.get_temp::<String>(id)).unwrap_or(saved);
     let mut field = None;
     ui.horizontal(|ui| {
         ui.add_space(10.0);
         field = Some(
             ui.add(
                 egui::TextEdit::singleline(&mut text)
-                    .hint_text("drift, release, your name")
+                    .hint_text(hint)
                     .font(ty::small())
                     .desired_width(ui.available_width() - 10.0)
                     .margin(Margin::symmetric(10, 7)),
@@ -351,11 +377,7 @@ fn keywords(ui: &mut Ui, saved: &[String]) -> Option<Vec<String>> {
         return None;
     }
     ui.data_mut(|d| d.remove::<String>(id));
-    if !field.lost_focus() {
-        return None;
-    }
-    let words: Vec<String> = text.split(',').map(str::trim).filter(|w| !w.is_empty()).map(str::to_string).collect();
-    (words != saved).then_some(words)
+    field.lost_focus().then_some(text)
 }
 
 /// A time of day, half an hour earlier or later with the arrows: ‹ 18:00 ›. Returns
