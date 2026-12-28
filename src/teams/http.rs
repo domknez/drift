@@ -43,6 +43,7 @@ pub enum Method {
     Get,
     Post,
     Put,
+    Patch,
     Delete,
 }
 
@@ -62,6 +63,7 @@ fn request_with(agent: &ureq::Agent, method: Method, url: &str, headers: &[(&str
         Method::Get => "GET",
         Method::Post => "POST",
         Method::Put => "PUT",
+        Method::Patch => "PATCH",
         Method::Delete => "DELETE",
     };
     log_debug!("{verb} {path}");
@@ -74,6 +76,7 @@ fn request_with(agent: &ureq::Agent, method: Method, url: &str, headers: &[(&str
     } else {
         let mut req = match method {
             Method::Put => agent.put(url),
+            Method::Patch => agent.patch(url),
             Method::Delete => agent.delete(url).force_send_body(),
             _ => agent.post(url),
         };
@@ -99,8 +102,9 @@ fn request_with(agent: &ureq::Agent, method: Method, url: &str, headers: &[(&str
         }
         _ => {
             log_warn!("{path}: HTTP {status}: {}", error_text(&json, &text));
-            // The sign-in service's own code (`invalid_grant`, …) goes along.
-            Err(Error::Service(match json["error"].as_str() {
+            // The service's own code (`invalid_grant`, Graph's `ErrorAccessDenied`, …)
+            // goes along.
+            Err(Error::Service(match json["error"].as_str().or(json["error"]["code"].as_str()) {
                 Some(code) => format!("HTTP {status} {code}"),
                 None => format!("HTTP {status}"),
             }))

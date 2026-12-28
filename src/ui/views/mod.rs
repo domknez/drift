@@ -1,6 +1,7 @@
 //! One file per part of the window: the top bar, the list, the conversation, the
 //! thread beside it, and the sign-in page. Panels float on the canvas.
 
+pub mod away;
 pub mod beside;
 mod call;
 pub mod conversation;
@@ -289,6 +290,7 @@ pub fn workspace(ui: &mut egui::Ui, ws: &mut Workspace, look: Look, updates: &Up
         request = Some(asked);
     }
     remind::show(ui.ctx(), ws);
+    away::show(ui.ctx(), ws);
     profile::show(ui.ctx(), ws);
     call::show(ui.ctx(), ws);
     start_up(ui.ctx(), ws);

@@ -92,6 +92,10 @@ a fraction of the memory the official app keeps busy doing nothing.
 - **Your status:** available, busy, do not disturb, be right back, appear away or
   appear offline, from the menu under your picture; a dot on the avatar of everyone
   you chat with shows theirs (out of office too)
+- **Status message and out of office:** set yours from the same menu (a message that
+  clears after an hour, today or this week; automatic replies on now or for a while,
+  inside your organisation and out). A one-to-one chat shows the other person's
+  status message, or that they're out of office until when, with their reply
 - **Live:** new messages arrive as they're sent, pushed by Teams
 - **Quick switcher (⌘T)** to jump to any chat, channel or tab; ⌘1–⌘4 for the tabs;
   ⌥↑ ⌥↓ for the previous or next conversation (with ⇧, the next unread); ⌘/ lists

@@ -76,13 +76,25 @@ pub struct Workspace {
     presence_at: Option<Instant>,
     /// The user's status (None until it's in).
     pub status: Option<Status>,
-    status_load: Load<Status, Error>,
+    status_load: Load<(Status, Note), Error>,
+    /// What the user says of themselves: their status message, out of office.
+    pub my_note: Note,
     /// The organisation's own emoji, once in (asked for once, after the list).
     pub custom_emoji: Vec<crate::model::CustomEmoji>,
     custom_emoji_load: Option<Load<Vec<crate::model::CustomEmoji>, Error>>,
     status_at: Option<Instant>,
     /// Setting the user's status, while it's under way.
     status_set: Load<(), Error>,
+    /// Setting the user's status message, while it's under way.
+    note_set: Load<(), Error>,
+    /// The user's automatic replies (out of office) once read, for its sheet; what
+    /// reading or saving them said when it failed.
+    pub auto_replies: Option<crate::model::AutoReplies>,
+    pub auto_replies_error: Option<String>,
+    auto_replies_load: Load<crate::model::AutoReplies, Error>,
+    auto_replies_set: Load<(), Error>,
+    /// The status message or out-of-office sheet, while open.
+    pub away: Option<super::views::away::Sheet>,
     /// Telling the presence service whether the user is active: the last report,
     /// what it said, and the report under way.
     reported_at: Option<Instant>,
@@ -494,6 +506,13 @@ impl Workspace {
             ready_at: None,
             status: None,
             status_load: Load::Idle,
+            my_note: Note::default(),
+            note_set: Load::Idle,
+            auto_replies: None,
+            auto_replies_error: None,
+            auto_replies_load: Load::Idle,
+            auto_replies_set: Load::Idle,
+            away: None,
             custom_emoji: Vec::new(),
             custom_emoji_load: None,
             recent_emoji: None,
@@ -1685,6 +1704,35 @@ impl Workspace {
         self.status_set = Load::start(ctx, move || backend.set_status(to));
     }
 
+    /// Set the user's status message (empty clears it), until then or for good. It
+    /// shows set right away.
+    pub fn set_note(&mut self, ctx: &egui::Context, message: String, until: Option<i64>) {
+        self.my_note.message = message.clone();
+        let backend = self.backend.clone();
+        self.status_load = Load::Idle;
+        self.note_set = Load::start(ctx, move || backend.set_note(&message, until));
+    }
+
+    /// Read the user's automatic replies again (for the out-of-office sheet).
+    pub fn read_auto_replies(&mut self, ctx: &egui::Context) {
+        self.auto_replies = None;
+        self.auto_replies_error = None;
+        let backend = self.backend.clone();
+        self.auto_replies_load = Load::start(ctx, move || backend.auto_replies());
+    }
+
+    /// Save the user's automatic replies; the sheet closes once they're saved.
+    pub fn save_auto_replies(&mut self, ctx: &egui::Context, replies: crate::model::AutoReplies) {
+        self.auto_replies_error = None;
+        let backend = self.backend.clone();
+        self.auto_replies_set = Load::start(ctx, move || backend.set_auto_replies(&replies));
+    }
+
+    /// Whether the automatic replies are being saved.
+    pub fn saving_auto_replies(&self) -> bool {
+        self.auto_replies_set.is_running()
+    }
+
     /// How the person a one-to-one chat is with shows (the user, for their notes).
     pub fn presence_of(&self, c: &Conversation) -> Option<Presence> {
         if let Some(Picture::Person { id, .. }) = &c.picture
@@ -2068,6 +2116,37 @@ impl Workspace {
             }
         }
         self.read_activity(ctx);
+        if let Some(result) = self.note_set.take() {
+            if let Err(e) = result {
+                log_warn!("setting the status message: {e}");
+                self.error = Some(format!("Couldn't set your status message. {e}"));
+            }
+            self.status_at = None;
+        }
+        // Out of office goes through Microsoft Graph: a refusal there (even a 401) is
+        // said, not taken for being signed out.
+        if let Some(result) = self.auto_replies_load.take() {
+            match result {
+                Ok(replies) => self.auto_replies = Some(replies),
+                Err(e) => {
+                    log_warn!("reading the automatic replies: {e}");
+                    self.auto_replies_error = Some(format!("Couldn't read your out of office from Outlook. {e}"));
+                }
+            }
+        }
+        if let Some(result) = self.auto_replies_set.take() {
+            match result {
+                Ok(()) => {
+                    self.away = None;
+                    // Teams shows it once the presence service hears of it.
+                    self.status_at = None;
+                }
+                Err(e) => {
+                    log_warn!("saving the automatic replies: {e}");
+                    self.auto_replies_error = Some(format!("Couldn't save your out of office. {e}"));
+                }
+            }
+        }
         if let Some(result) = self.status_set.take() {
             match result {
                 Ok(()) => {}
@@ -2137,7 +2216,10 @@ impl Workspace {
         }
         if let Some(result) = self.status_load.take() {
             match result {
-                Ok(status) => self.status = Some(status),
+                Ok((status, note)) => {
+                    self.status = Some(status);
+                    self.my_note = note;
+                }
                 Err(e) => log_debug!("status: {e}"),
             }
         }
@@ -2326,7 +2408,11 @@ impl Workspace {
             let backend = self.backend.clone();
             self.custom_emoji_load = Some(Load::start(ctx, move || backend.custom_emoji()));
         }
-        if !self.status_load.is_running() && !self.status_set.is_running() && due(self.status_at, STATUS_EVERY) {
+        if !self.status_load.is_running()
+            && !self.status_set.is_running()
+            && !self.note_set.is_running()
+            && due(self.status_at, STATUS_EVERY)
+        {
             self.status_at = Some(Instant::now());
             let backend = self.backend.clone();
             self.status_load = Load::start(ctx, move || backend.status());

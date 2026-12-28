@@ -96,19 +96,36 @@ fn listen() {
     }
 }
 
-/// `drift status`: the signed-in user's status, as drift reads it.
+/// `drift status`: the signed-in user's status, status message and out of office,
+/// as drift reads them (whether the reply is set, not what it says).
 fn status() {
     use backend::Backend;
     let Some(session) = teams::auth::Session::stored() else {
         eprintln!("drift: not signed in");
         std::process::exit(1);
     };
-    match teams::Teams::new(session).status() {
-        Ok(s) => println!("shown: {}\nset: {}", s.shown.label(), s.set.map_or("nothing (by activity)", |a| a.label())),
+    let teams = teams::Teams::new(session);
+    match teams.status() {
+        Ok((s, note)) => {
+            println!("shown: {}\nset: {}", s.shown.label(), s.set.map_or("nothing (by activity)", |a| a.label()));
+            println!("status message: {}", if note.message.is_empty() { "none" } else { "set" });
+        }
         Err(e) => {
             eprintln!("drift: {e}");
             std::process::exit(1);
         }
+    }
+    // Out of office is Outlook's automatic replies, read through Microsoft Graph.
+    match teams.auto_replies() {
+        Ok(r) => {
+            let when = match (r.on, r.between) {
+                (false, _) => "off".to_string(),
+                (true, None) => "on".to_string(),
+                (true, Some((start, end))) => format!("scheduled, {} to {} UTC", model::time::iso(start), model::time::iso(end)),
+            };
+            println!("out of office: {when}");
+        }
+        Err(e) => println!("out of office: can't be read ({e})"),
     }
 }
 

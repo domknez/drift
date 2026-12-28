@@ -395,6 +395,11 @@ pub(super) fn switch_row(ui: &mut Ui, name: &str, detail: &str, on: bool) -> boo
 /// A row of the menu: what it does, and a detail (a shortcut, say) on the right.
 /// Returns whether it was clicked.
 fn menu_row(ui: &mut Ui, label: &str, detail: &str, color: egui::Color32) -> bool {
+    menu_row_response(ui, label, detail, color).clicked()
+}
+
+/// [`menu_row`], its response kept; a label too long ends in "…".
+fn menu_row_response(ui: &mut Ui, label: &str, detail: &str, color: egui::Color32) -> egui::Response {
     let p = colors();
     let (row, response) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -402,9 +407,14 @@ fn menu_row(ui: &mut Ui, label: &str, detail: &str, color: egui::Color32) -> boo
     if response.hovered() {
         ui.painter().rect_filled(row.shrink2(vec2(2.0, 1.0)), CornerRadius::same(8), p.hover);
     }
-    ui.painter().text(pos2(row.left() + 10.0, row.center().y), Align2::LEFT_CENTER, label, ty::small(), color);
-    ui.painter().text(pos2(row.right() - 10.0, row.center().y), Align2::RIGHT_CENTER, detail, ty::meta(), p.faint);
-    response.clicked()
+    let detail = ui.painter().layout_no_wrap(detail.to_string(), ty::meta(), p.faint);
+    let room = row.width() - 20.0 - if detail.size().x > 0.0 { detail.size().x + 12.0 } else { 0.0 };
+    let mut job = egui::text::LayoutJob::simple_singleline(label.to_string(), ty::small(), color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(room.max(20.0));
+    let text = ui.painter().layout_job(job);
+    ui.painter().galley(pos2(row.left() + 10.0, row.center().y - text.size().y / 2.0), text, color);
+    ui.painter().galley(pos2(row.right() - 10.0 - detail.size().x, row.center().y - detail.size().y / 2.0), detail, p.faint);
+    response
 }
 
 /// A small heading in the menu.
@@ -495,7 +505,23 @@ fn user_menu(ui: &mut Ui, ws: &mut Workspace, rect: Rect) -> Option<Request> {
                     ws.set_status(ui.ctx(), pick);
                 }
             }
-            ui.add_space(8.0);
+            ui.add_space(4.0);
+            divider(ui);
+            // The status message (all of it on hover), and out of office.
+            let message = ws.my_note.message.lines().next().unwrap_or("").to_string();
+            let (label, color) = if message.is_empty() { ("Set status message".to_string(), p.text) } else { (message, p.text) };
+            let row = menu_row_response(ui, &label, if ws.my_note.message.is_empty() { "" } else { "Edit" }, color);
+            let row = if ws.my_note.message.is_empty() { row } else { row.on_hover_text(&ws.my_note.message) };
+            if row.clicked() {
+                ws.away = Some(super::away::Sheet::note(ws));
+                ui.close();
+            }
+            let away = ws.my_note.away_until.is_some() || !ws.my_note.away_note.is_empty();
+            if menu_row(ui, "Out of office", if away { "On" } else { "" }, p.text) {
+                ws.away = Some(super::away::Sheet::out_of_office(ui.ctx(), ws));
+                ui.close();
+            }
+            ui.add_space(4.0);
             divider(ui);
         }
 

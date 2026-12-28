@@ -4,8 +4,8 @@
 use super::http;
 use crate::model::event::{Event, What};
 use crate::model::{
-    Author, Availability, Card, Channel, Conversation, CustomEmoji, File, Follow, Kind, Meeting, Message, Note, Person, Picture, Presence,
-    Preview, Profile, Reaction, SearchHit, Source, Status, Team, text, time,
+    Author, AutoReplies, Availability, Card, Channel, Conversation, CustomEmoji, File, Follow, Kind, Meeting, Message, Note, Person,
+    Picture, Presence, Preview, Profile, Reaction, SearchHit, Source, Status, Team, text, time,
 };
 use serde_json::Value;
 use std::collections::HashMap;
@@ -620,6 +620,101 @@ fn note(presence: &Value, now: i64) -> Note {
     found
 }
 
+/// The user's automatic replies from Graph's `automaticRepliesSetting`. A time not
+/// in UTC is taken as the computer's own time zone (the mailbox's is most likely the
+/// same, and Graph names it the Windows way).
+pub fn auto_replies(v: &Value) -> AutoReplies {
+    let when = |t: &Value| {
+        let at = t["dateTime"].as_str().and_then(time::parse_iso)?;
+        let utc = t["timeZone"].as_str().is_none_or(|z| z.eq_ignore_ascii_case("UTC") || z.is_empty());
+        Some(if utc { at } else { at - time::local_offset(at / 1000) * 1000 })
+    };
+    let status = v["status"].as_str().unwrap_or("disabled");
+    let audience = v["externalAudience"].as_str().unwrap_or("none");
+    AutoReplies {
+        on: status != "disabled",
+        between: (status == "scheduled").then(|| when(&v["scheduledStartDateTime"]).zip(when(&v["scheduledEndDateTime"]))).flatten(),
+        reply: reply_text(v["internalReplyMessage"].as_str().unwrap_or("")),
+        outside: (audience != "none").then(|| reply_text(v["externalReplyMessage"].as_str().unwrap_or(""))),
+        contacts_only: audience == "contactsOnly",
+    }
+}
+
+/// Graph's `automaticRepliesSetting` for `replies`, times in UTC.
+pub fn auto_replies_body(replies: &AutoReplies) -> Value {
+    let status = match (replies.on, replies.between) {
+        (false, _) => "disabled",
+        (true, None) => "alwaysEnabled",
+        (true, Some(_)) => "scheduled",
+    };
+    let audience = match (&replies.outside, replies.contacts_only) {
+        (None, _) => "none",
+        (Some(_), true) => "contactsOnly",
+        (Some(_), false) => "all",
+    };
+    let mut body = serde_json::json!({
+        "status": status,
+        "externalAudience": audience,
+        "internalReplyMessage": reply_html(&replies.reply),
+        "externalReplyMessage": reply_html(replies.outside.as_deref().unwrap_or("")),
+    });
+    if let Some((start, end)) = replies.between {
+        body["scheduledStartDateTime"] = serde_json::json!({"dateTime": time::iso(start), "timeZone": "UTC"});
+        body["scheduledEndDateTime"] = serde_json::json!({"dateTime": time::iso(end), "timeZone": "UTC"});
+    }
+    body
+}
+
+/// An automatic reply's HTML as lines of text: a line for each break, paragraph or
+/// block, the tags (and what's in a head, style or script) left out.
+fn reply_text(html: &str) -> String {
+    let mut out = String::new();
+    let mut rest = html;
+    let mut hidden = false;
+    while let Some(open) = rest.find('<') {
+        if !hidden {
+            out.push_str(&rest[..open]);
+        }
+        let Some(close) = rest[open..].find('>') else { break };
+        let tag = rest[open + 1..open + close].trim().to_ascii_lowercase();
+        let name = tag.trim_start_matches('/').split(|c: char| c.is_whitespace() || c == '/').next().unwrap_or("");
+        if matches!(name, "head" | "style" | "script") {
+            hidden = !tag.starts_with('/');
+        } else if matches!(name, "br" | "p" | "div" | "li" | "tr") && (name == "br" || tag.starts_with('/')) {
+            out.push('\n');
+        }
+        rest = &rest[open + close + 1..];
+    }
+    if !hidden && !rest.contains('<') {
+        out.push_str(rest);
+    }
+    let out = out
+        .replace("&nbsp;", " ")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&amp;", "&");
+    let lines: Vec<&str> = out.lines().map(str::trim).collect();
+    // Blank lines kept between, none at either end, at most one in a row.
+    let mut kept: Vec<&str> = Vec::new();
+    for line in lines {
+        if !(line.is_empty() && kept.last().is_none_or(|l| l.is_empty())) {
+            kept.push(line);
+        }
+    }
+    while kept.last().is_some_and(|l| l.is_empty()) {
+        kept.pop();
+    }
+    kept.join("\n")
+}
+
+/// Lines of text as an automatic reply's HTML, a line each.
+fn reply_html(text: &str) -> String {
+    let escape = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    text.lines().map(|l| if l.trim().is_empty() { "<div><br></div>".to_string() } else { format!("<div>{}</div>", escape(l)) }).collect()
+}
+
 /// Meetings from the middle tier's calendar view, earliest first.
 pub fn meetings(v: &Value) -> Vec<Meeting> {
     let mut list: Vec<Meeting> = v["value"]
@@ -887,6 +982,36 @@ mod tests {
                 ("c".into(), Note { message: String::new(), away_until: None, away_note: "Gone".into() }),
             ]
         );
+    }
+
+    #[test]
+    fn automatic_replies_both_ways() {
+        let read = auto_replies(&json!({
+            "status": "scheduled", "externalAudience": "contactsOnly",
+            "scheduledStartDateTime": {"dateTime": "2026-12-29T08:00:00.0000000", "timeZone": "UTC"},
+            "scheduledEndDateTime": {"dateTime": "2027-01-05T08:00:00.0000000", "timeZone": "UTC"},
+            "internalReplyMessage": "<html><body><div>Away &amp; offline.</div><div>Ask Maya.</div></body></html>",
+            "externalReplyMessage": "<p>Back in January.</p>"
+        }));
+        let start = time::parse_iso("2026-12-29T08:00:00Z").unwrap();
+        let end = time::parse_iso("2027-01-05T08:00:00Z").unwrap();
+        assert_eq!(
+            read,
+            AutoReplies {
+                on: true,
+                between: Some((start, end)),
+                reply: "Away & offline.\nAsk Maya.".into(),
+                outside: Some("Back in January.".into()),
+                contacts_only: true
+            }
+        );
+        let body = auto_replies_body(&read);
+        assert_eq!(body["status"], "scheduled");
+        assert_eq!(body["externalAudience"], "contactsOnly");
+        assert_eq!(body["scheduledStartDateTime"], json!({"dateTime": "2026-12-29T08:00:00", "timeZone": "UTC"}));
+        assert_eq!(body["internalReplyMessage"], "<div>Away &amp; offline.</div><div>Ask Maya.</div>");
+        assert_eq!(auto_replies(&body), read);
+        assert_eq!(auto_replies(&json!({"status": "disabled", "externalAudience": "none"})), AutoReplies::default());
     }
 
     const ME: &str = "8:orgid:me";

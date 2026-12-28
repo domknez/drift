@@ -3,7 +3,7 @@
 
 use crate::model::markdown::Outgoing;
 use crate::model::{
-    Availability, ConversationId, CustomEmoji, Directory, Meeting, Message, Note, Person, Picture, Presence, SearchHit, Status,
+    AutoReplies, Availability, ConversationId, CustomEmoji, Directory, Meeting, Message, Note, Person, Picture, Presence, SearchHit, Status,
 };
 use std::fmt;
 use std::sync::Arc;
@@ -176,8 +176,26 @@ pub trait Backend: Send + Sync {
         Err(Error::Service("chats can't be started here".into()))
     }
 
-    /// The user's status.
-    fn status(&self) -> Result<Status>;
+    /// The user's status, and what they say of themselves (status message, out of office).
+    fn status(&self) -> Result<(Status, Note)>;
+
+    /// Set the user's status message (empty clears it), shown until `until` (Unix ms)
+    /// or until it's changed.
+    fn set_note(&self, message: &str, until: Option<i64>) -> Result<()> {
+        let _ = (message, until);
+        Err(Error::Service("a status message can't be set here".into()))
+    }
+
+    /// The user's automatic replies (out of office).
+    fn auto_replies(&self) -> Result<AutoReplies> {
+        Err(Error::Service("out of office can't be set here".into()))
+    }
+
+    /// Turn the user's automatic replies on (now, or for a while) or off.
+    fn set_auto_replies(&self, replies: &AutoReplies) -> Result<()> {
+        let _ = replies;
+        Err(Error::Service("out of office can't be set here".into()))
+    }
 
     /// Set the user's status, everywhere they're signed in; `None` lets the service
     /// go by activity again.

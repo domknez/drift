@@ -15,8 +15,8 @@ mod trouter;
 use crate::backend::{Backend, Error, FilePlace, Push, Result};
 use crate::model::markdown::Outgoing;
 use crate::model::{
-    Availability, Conversation, ConversationId, CustomEmoji, Directory, Kind, Meeting, Message, Note, Person, Picture, Presence, SearchHit,
-    Status, Upload, time,
+    AutoReplies, Availability, Conversation, ConversationId, CustomEmoji, Directory, Kind, Meeting, Message, Note, Person, Picture,
+    Presence, SearchHit, Status, Upload, time,
 };
 use auth::{CHAT_AGGREGATOR, GRAPH, PRESENCE, SEARCH, SPACES, Session};
 use http::{Body, Method};
@@ -903,11 +903,38 @@ impl Backend for Teams {
         self.chat_write(Method::Put, &path, &serde_json::json!({"favorite": if pinned { "true" } else { "false" }}))
     }
 
-    fn status(&self) -> Result<Status> {
+    fn status(&self) -> Result<(Status, Note)> {
         if self.personal() {
             return Err(Error::Service(PERSONAL_NO_PRESENCE.into()));
         }
-        Ok(parse::status(&self.status_raw()?))
+        let entry = self.status_raw()?;
+        let note = parse::notes(&Value::Array(vec![entry.clone()]), time::now_ms()).pop().map(|(_, n)| n).unwrap_or_default();
+        Ok((parse::status(&entry), note))
+    }
+
+    fn set_note(&self, message: &str, until: Option<i64>) -> Result<()> {
+        if self.personal() {
+            return Err(Error::Service(PERSONAL_NO_PRESENCE.into()));
+        }
+        // As Teams sets it: no end is the end of time.
+        let expiry = until.map_or_else(|| "9999-12-31T23:59:59.999Z".to_string(), |at| format!("{}.000Z", time::iso(at)));
+        let body = serde_json::json!({ "message": message, "expiry": expiry });
+        self.presence_request(Method::Put, "/v1/me/publishnote", Body::Json(&body)).map(|_| ())
+    }
+
+    fn auto_replies(&self) -> Result<AutoReplies> {
+        if self.personal() {
+            return Err(Error::Service("Teams for personal use has no out of office".into()));
+        }
+        Ok(parse::auto_replies(&self.graph(Method::Get, "/me/mailboxSettings/automaticRepliesSetting", Body::None)?))
+    }
+
+    fn set_auto_replies(&self, replies: &AutoReplies) -> Result<()> {
+        if self.personal() {
+            return Err(Error::Service("Teams for personal use has no out of office".into()));
+        }
+        let body = serde_json::json!({ "automaticRepliesSetting": parse::auto_replies_body(replies) });
+        self.graph(Method::Patch, "/me/mailboxSettings", Body::Json(&body)).map(|_| ())
     }
 
     fn set_status(&self, to: Option<Availability>) -> Result<()> {

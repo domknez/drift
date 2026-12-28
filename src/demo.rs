@@ -11,6 +11,17 @@ use crate::model::{
 
 pub struct Demo;
 
+/// The demo user's own status message and out of office, kept while it runs.
+static NOTE: std::sync::Mutex<crate::model::Note> =
+    std::sync::Mutex::new(crate::model::Note { message: String::new(), away_until: None, away_note: String::new() });
+static REPLIES: std::sync::Mutex<crate::model::AutoReplies> = std::sync::Mutex::new(crate::model::AutoReplies {
+    on: false,
+    between: None,
+    reply: String::new(),
+    outside: None,
+    contacts_only: false,
+});
+
 pub const ME: &str = "8:orgid:alex";
 /// The conversation and thread the demo opens with.
 pub const OPEN: &str = "19:pr-reviews@thread.tacv2";
@@ -582,8 +593,28 @@ impl Backend for Demo {
         Ok(())
     }
 
-    fn status(&self) -> Result<Status> {
-        Ok(Status { shown: Availability::Available, set: None })
+    fn status(&self) -> Result<(Status, crate::model::Note)> {
+        let note = NOTE.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        Ok((Status { shown: Availability::Available, set: None }, note))
+    }
+
+    fn set_note(&self, message: &str, _until: Option<i64>) -> Result<()> {
+        NOTE.lock().unwrap_or_else(|e| e.into_inner()).message = message.to_string();
+        Ok(())
+    }
+
+    fn auto_replies(&self) -> Result<crate::model::AutoReplies> {
+        Ok(REPLIES.lock().unwrap_or_else(|e| e.into_inner()).clone())
+    }
+
+    fn set_auto_replies(&self, replies: &crate::model::AutoReplies) -> Result<()> {
+        *REPLIES.lock().unwrap_or_else(|e| e.into_inner()) = replies.clone();
+        let now = crate::model::time::now_ms();
+        let away = replies.on && replies.between.is_none_or(|(start, end)| start <= now && now < end);
+        let mut note = NOTE.lock().unwrap_or_else(|e| e.into_inner());
+        note.away_note = if away { replies.reply.clone() } else { String::new() };
+        note.away_until = if away { replies.between.map(|(_, end)| end) } else { None };
+        Ok(())
     }
 
     fn set_status(&self, _to: Option<Availability>) -> Result<()> {

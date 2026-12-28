@@ -518,6 +518,21 @@ impl Note {
     }
 }
 
+/// The user's automatic replies (out of office), as Outlook keeps them: Teams shows
+/// the user out of office while they're on.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AutoReplies {
+    pub on: bool,
+    /// Only between these (Unix ms), when set for a while; else while on.
+    pub between: Option<(i64, i64)>,
+    /// The reply to people in the organisation (plain text).
+    pub reply: String,
+    /// The reply to people outside it, when they get one.
+    pub outside: Option<String>,
+    /// Outside, only to the user's contacts.
+    pub contacts_only: bool,
+}
+
 /// An emoji of the user's organisation (a tenant's own, added in Teams).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CustomEmoji {

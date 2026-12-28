@@ -159,6 +159,28 @@ impl App {
             if let Ok(page) = std::env::var("DRIFT_DEMO_SETTINGS") {
                 workspace.settings = Some(views::settings::Page::from_key(&page));
             }
+            // DRIFT_DEMO_AWAY=note|away: the status message sheet, or out of office
+            // (set for next week) in its sheet.
+            match std::env::var("DRIFT_DEMO_AWAY").as_deref() {
+                Ok("note") => {
+                    workspace.my_note.message = "Heads down on the release, ping if urgent".into();
+                    workspace.away = Some(views::away::Sheet::note(&workspace));
+                }
+                Ok("away") => {
+                    let now = crate::model::time::now_ms();
+                    let start = crate::model::time::local_at(now, 1, 17 * 60);
+                    let replies = crate::model::AutoReplies {
+                        on: true,
+                        between: Some((start, crate::model::time::local_at(now, 8, 8 * 60))),
+                        reply: "I'm out of office until next week with no access to mail.\nFor anything urgent, reach Maya.".into(),
+                        outside: None,
+                        contacts_only: false,
+                    };
+                    let _ = demo::Demo.set_auto_replies(&replies);
+                    workspace.away = Some(views::away::Sheet::out_of_office(&cc.egui_ctx, &mut workspace));
+                }
+                _ => {}
+            }
             // DRIFT_DEMO_BESIDE=<id>: that conversation beside the open one.
             if let Ok(id) = std::env::var("DRIFT_DEMO_BESIDE") {
                 workspace.open_beside(&id);

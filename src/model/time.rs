@@ -43,6 +43,13 @@ fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
 }
 
+/// Unix milliseconds as `2026-10-30T08:14:05` (UTC, no zone written).
+pub fn iso(ms: i64) -> String {
+    let c = civil(ms.div_euclid(1000));
+    let second = ms.div_euclid(1000).rem_euclid(60);
+    format!("{:04}-{:02}-{:02}T{:02}:{:02}:{second:02}", c.year, c.month, c.day, c.hour, c.minute)
+}
+
 /// `2026-10-30T08:14:05.123Z` (or with an offset) as Unix milliseconds.
 pub fn parse_iso(s: &str) -> Option<i64> {
     let s = s.trim();
