@@ -590,7 +590,7 @@ impl Backend for Demo {
         Ok(())
     }
 
-    fn presence(&self, people: &[String]) -> Result<Vec<(String, Presence)>> {
+    fn presence(&self, people: &[String]) -> Result<Vec<(String, Presence, crate::model::Note)>> {
         // Made up: a spread of them, the same for each person every time.
         let looks = [
             (Availability::Available, false),
@@ -605,7 +605,21 @@ impl Backend for Demo {
             .enumerate()
             .map(|(i, id)| {
                 let (availability, out_of_office) = looks[i % looks.len()];
-                (id.clone(), Presence { availability, out_of_office })
+                let now = crate::model::time::now_ms();
+                let note = crate::model::Note {
+                    message: if availability == Availability::Busy {
+                        "Heads down on the release, ping if urgent".into()
+                    } else {
+                        String::new()
+                    },
+                    away_until: out_of_office.then(|| crate::model::time::days_ahead_at(now, 5, 0)),
+                    away_note: if out_of_office {
+                        "I'm away until next week with limited access to email. For anything urgent, reach Maya.".into()
+                    } else {
+                        String::new()
+                    },
+                };
+                (id.clone(), Presence { availability, out_of_office }, note)
             })
             .collect())
     }

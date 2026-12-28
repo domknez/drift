@@ -256,7 +256,7 @@ fn boxed(ui: &mut Ui, fill: egui::Color32, add: impl FnOnce(&mut Ui)) {
 }
 
 /// Until when someone's away: back on a day (an end at midnight), or until a time.
-fn until_words(until: i64, now: i64) -> String {
+pub fn until_words(until: i64, now: i64) -> String {
     let days = time::day_number(until) - time::day_number(now);
     let day = time::day_ahead(now, days);
     let day = if days <= 1 { day.to_lowercase() } else { day };

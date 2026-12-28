@@ -2,7 +2,9 @@
 //! the UI only sees this trait and the `model` types.
 
 use crate::model::markdown::Outgoing;
-use crate::model::{Availability, ConversationId, CustomEmoji, Directory, Meeting, Message, Person, Picture, Presence, SearchHit, Status};
+use crate::model::{
+    Availability, ConversationId, CustomEmoji, Directory, Meeting, Message, Note, Person, Picture, Presence, SearchHit, Status,
+};
 use std::fmt;
 use std::sync::Arc;
 
@@ -181,8 +183,9 @@ pub trait Backend: Send + Sync {
     /// go by activity again.
     fn set_status(&self, to: Option<Availability>) -> Result<()>;
 
-    /// How each of these people shows (by id). A service without presence says nothing.
-    fn presence(&self, people: &[String]) -> Result<Vec<(String, Presence)>> {
+    /// How each of these people shows (by id), with what they say of themselves (their
+    /// status message, out of office). A service without presence says nothing.
+    fn presence(&self, people: &[String]) -> Result<Vec<(String, Presence, Note)>> {
         let _ = people;
         Ok(Vec::new())
     }

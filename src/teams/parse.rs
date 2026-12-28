@@ -4,7 +4,7 @@
 use super::http;
 use crate::model::event::{Event, What};
 use crate::model::{
-    Author, Availability, Card, Channel, Conversation, CustomEmoji, File, Follow, Kind, Meeting, Message, Person, Picture, Presence,
+    Author, Availability, Card, Channel, Conversation, CustomEmoji, File, Follow, Kind, Meeting, Message, Note, Person, Picture, Presence,
     Preview, Profile, Reaction, SearchHit, Source, Status, Team, text, time,
 };
 use serde_json::Value;
@@ -588,6 +588,38 @@ pub fn presences(v: &Value) -> Vec<(String, Presence)> {
         .collect()
 }
 
+/// Each person's status message and out of office (when there's one), by id, from a
+/// presence answer.
+pub fn notes(v: &Value, now: i64) -> Vec<(String, Note)> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| Some((str_of(entry, &["mri"])?.to_string(), note(&entry["presence"], now))))
+        .filter(|(_, note)| !note.is_empty())
+        .collect()
+}
+
+/// The status message and out of office in one presence. A message whose end has
+/// passed no longer counts; an out-of-office end years away is no end.
+fn note(presence: &Value, now: i64) -> Note {
+    let calendar = &presence["calendarData"];
+    let end = |note: &Value| note["expiry"].as_str().and_then(time::parse_iso);
+    let said = |note: &Value| {
+        let html = note["message"].as_str().unwrap_or("").replace("<pinnednote></pinnednote>", "");
+        text::flatten(&text::from_html(&html)).trim().to_string()
+    };
+    let mut found = Note::default();
+    if end(&presence["note"]).is_none_or(|end| end > now) {
+        found.message = said(&presence["note"]);
+    }
+    if calendar["isOutOfOffice"].as_bool().unwrap_or(false) {
+        let away = &calendar["outOfOfficeNote"];
+        found.away_note = said(away);
+        found.away_until = end(away).filter(|end| *end > now && *end < now + 400 * 86_400_000);
+    }
+    found
+}
+
 /// Meetings from the middle tier's calendar view, earliest first.
 pub fn meetings(v: &Value) -> Vec<Meeting> {
     let mut list: Vec<Meeting> = v["value"]
@@ -677,18 +709,10 @@ pub fn presence_details(v: &Value, profile: &mut Profile, now: i64) {
     let availability = Availability::from_key(str_of(presence, &["availability"]).unwrap_or(""));
     profile.presence = Some(Presence { availability, out_of_office });
     profile.activity = activity(str_of(presence, &["activity"]).unwrap_or("")).to_string();
-    let end = |note: &Value| note["expiry"].as_str().and_then(time::parse_iso);
-    let said = |note: &Value| text::flatten(&text::from_html(note["message"].as_str().unwrap_or(""))).trim().to_string();
-    let note = &presence["note"];
-    if end(note).is_none_or(|end| end > now) {
-        profile.note = said(note);
-    }
-    if out_of_office {
-        let away = &calendar["outOfOfficeNote"];
-        profile.away_note = said(away);
-        // An end years away is no end: it's on until turned off.
-        profile.away_until = end(away).filter(|end| *end > now && *end < now + 400 * 86_400_000);
-    }
+    let Note { message, away_until, away_note } = note(presence, now);
+    profile.note = message;
+    profile.away_until = away_until;
+    profile.away_note = away_note;
 }
 
 /// What someone's doing, in words, when it says more than their availability.
@@ -836,6 +860,31 @@ mod tests {
             vec![
                 ("8:orgid:a".into(), Presence { availability: Availability::Busy, out_of_office: true }),
                 ("8:orgid:b".into(), Presence { availability: Availability::Unknown, out_of_office: false }),
+            ]
+        );
+    }
+
+    #[test]
+    fn reads_what_people_say_of_themselves() {
+        let now = time::parse_iso("2026-12-28T10:00:00Z").unwrap();
+        let people = json!([
+            {"mri": "a", "presence": {"note": {"message": "Heads down<pinnednote></pinnednote>", "expiry": "2027-01-01T00:00:00Z"},
+                "calendarData": {"isOutOfOffice": true, "outOfOfficeNote": {"message": "<p>Away, ask Maya</p>", "expiry": "2027-01-05T00:00:00Z"}}}},
+            {"mri": "b", "presence": {"note": {"message": "Old news", "expiry": "2026-12-01T00:00:00Z"}}},
+            {"mri": "c", "presence": {"calendarData": {"isOutOfOffice": true, "outOfOfficeNote": {"message": "Gone", "expiry": "9999-12-31T00:00:00Z"}}}},
+        ]);
+        assert_eq!(
+            notes(&people, now),
+            vec![
+                (
+                    "a".into(),
+                    Note {
+                        message: "Heads down".into(),
+                        away_until: time::parse_iso("2027-01-05T00:00:00Z"),
+                        away_note: "Away, ask Maya".into()
+                    }
+                ),
+                ("c".into(), Note { message: String::new(), away_until: None, away_note: "Gone".into() }),
             ]
         );
     }

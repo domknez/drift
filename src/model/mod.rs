@@ -503,6 +503,21 @@ pub struct Profile {
     pub away_note: String,
 }
 
+/// What someone says of themselves: the status message they set, and when they're
+/// out of office, until when and their automatic reply.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Note {
+    pub message: String,
+    pub away_until: Option<i64>,
+    pub away_note: String,
+}
+
+impl Note {
+    pub fn is_empty(&self) -> bool {
+        self.message.is_empty() && self.away_until.is_none() && self.away_note.is_empty()
+    }
+}
+
 /// An emoji of the user's organisation (a tenant's own, added in Teams).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CustomEmoji {

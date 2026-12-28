@@ -15,7 +15,7 @@ mod trouter;
 use crate::backend::{Backend, Error, FilePlace, Push, Result};
 use crate::model::markdown::Outgoing;
 use crate::model::{
-    Availability, Conversation, ConversationId, CustomEmoji, Directory, Kind, Meeting, Message, Person, Picture, Presence, SearchHit,
+    Availability, Conversation, ConversationId, CustomEmoji, Directory, Kind, Meeting, Message, Note, Person, Picture, Presence, SearchHit,
     Status, Upload, time,
 };
 use auth::{CHAT_AGGREGATOR, GRAPH, PRESENCE, SEARCH, SPACES, Session};
@@ -923,7 +923,7 @@ impl Backend for Teams {
         }
     }
 
-    fn presence(&self, people: &[String]) -> Result<Vec<(String, Presence)>> {
+    fn presence(&self, people: &[String]) -> Result<Vec<(String, Presence, Note)>> {
         if self.personal() {
             return Ok(Vec::new());
         }
@@ -931,11 +931,12 @@ impl Backend for Teams {
         // The service takes at most 650 at a time.
         for batch in people.chunks(650) {
             let body: Vec<Value> = batch.iter().map(|id| serde_json::json!({ "mri": id })).collect();
-            all.extend(parse::presences(&self.presence_request(
-                Method::Post,
-                "/v1/presence/getpresence/",
-                Body::Json(&Value::Array(body)),
-            )?));
+            let answer = self.presence_request(Method::Post, "/v1/presence/getpresence/", Body::Json(&Value::Array(body)))?;
+            let mut notes: HashMap<String, Note> = parse::notes(&answer, crate::model::time::now_ms()).into_iter().collect();
+            all.extend(parse::presences(&answer).into_iter().map(|(id, presence)| {
+                let note = notes.remove(&id).unwrap_or_default();
+                (id, presence, note)
+            }));
         }
         Ok(all)
     }

@@ -7,8 +7,8 @@ use super::widgets::PictureAction;
 use crate::backend::{Backend, Error, Push};
 use crate::model::markdown::{self, Mention};
 use crate::model::{
-    Availability, Conversation, ConversationId, Directory, Follow, Kind, Meeting, Message, Person, Picture, Presence, Preview, SearchHit,
-    Status, text,
+    Availability, Conversation, ConversationId, Directory, Follow, Kind, Meeting, Message, Note, Person, Picture, Presence, Preview,
+    SearchHit, Status, text,
 };
 use eframe::egui;
 use std::collections::{HashMap, HashSet};
@@ -69,7 +69,10 @@ pub struct Workspace {
     pub ready_at: Option<Instant>,
     /// How the people in one-to-one chats show, by id.
     pub presence: HashMap<String, Presence>,
-    presence_load: Load<Vec<(String, Presence)>, Error>,
+    presence_load: Load<Vec<(String, Presence, Note)>, Error>,
+    /// What the people in one-to-one chats say of themselves (status message, out of
+    /// office), by id; only those who say something.
+    pub notes: HashMap<String, Note>,
     presence_at: Option<Instant>,
     /// The user's status (None until it's in).
     pub status: Option<Status>,
@@ -485,6 +488,7 @@ impl Workspace {
             meetings_at: None,
             presence: HashMap::new(),
             presence_load: Load::Idle,
+            notes: HashMap::new(),
             presence_at: None,
             started: Instant::now(),
             ready_at: None,
@@ -1692,6 +1696,11 @@ impl Workspace {
         person(c).and_then(|id| self.presence.get(id)).copied()
     }
 
+    /// What the person a one-to-one chat is with says of themselves, if anything.
+    pub fn note_of(&self, c: &Conversation) -> Option<&Note> {
+        person(c).and_then(|id| self.notes.get(id))
+    }
+
     /// An emoji was picked: it goes first among the recent ones.
     pub fn used_emoji(&mut self, key: &str) {
         let recent = self.recent_emoji.get_or_insert_with(Vec::new);
@@ -2080,7 +2089,16 @@ impl Workspace {
         }
         if let Some(result) = self.presence_load.take() {
             match result {
-                Ok(people) => self.presence.extend(people),
+                Ok(people) => {
+                    for (id, presence, note) in people {
+                        self.presence.insert(id.clone(), presence);
+                        if note.is_empty() {
+                            self.notes.remove(&id);
+                        } else {
+                            self.notes.insert(id, note);
+                        }
+                    }
+                }
                 Err(e) => log_debug!("presence: {e}"),
             }
         }

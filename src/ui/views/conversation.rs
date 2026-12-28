@@ -214,6 +214,16 @@ pub fn show(ui: &mut Ui, ws: &mut Workspace) {
         top = strip.bottom();
     }
 
+    // Out of office in a one-on-one chat: their automatic reply.
+    if let Some(c) = conversation.as_ref().filter(|c| c.kind == Kind::Chat && !c.request)
+        && ws.presence_of(c).is_some_and(|p| p.out_of_office)
+        && let Some(note) = ws.note_of(c).filter(|n| !n.away_note.is_empty()).cloned()
+    {
+        let strip = Rect::from_min_size(pos2(full.left(), top), vec2(full.width(), AWAY_STRIP));
+        away_strip(ui, &c.title, &note, strip);
+        top = strip.bottom();
+    }
+
     let bottom = if can_write { full.bottom() - composer_height(ws, false) } else { full.bottom() };
     let body = Rect::from_min_max(pos2(full.left(), top), pos2(full.right(), bottom));
     let mut page = ui.new_child(egui::UiBuilder::new().max_rect(body).layout(Layout::top_down(Align::Min)));
@@ -380,12 +390,29 @@ fn head(ui: &mut Ui, ws: &mut Workspace, rect: Rect, directory: &Directory, id: 
             icons::paint(ui.painter(), Rect::from_center_size(pic.center(), vec2(17.0, 17.0)), icon, p.dim);
         }
     }
+    // In a one-on-one chat, out of office or their status message under the name;
+    // all of it on hover.
+    let mut said = String::new();
     let sub = if let Some((team, _)) = directory.channel(id) {
         team.name.clone()
     } else {
         match conversation.map(|c| c.kind) {
             Some(Kind::Meeting) => "Meeting chat".into(),
             Some(Kind::Feed) => "Mentions and replies".into(),
+            Some(Kind::Chat) => {
+                let c = conversation.expect("a chat");
+                let note = ws.note_of(c).cloned().unwrap_or_default();
+                said = note.message.clone();
+                if ws.presence_of(c).is_some_and(|p| p.out_of_office) {
+                    let now = crate::model::time::now_ms();
+                    match note.away_until {
+                        Some(until) => format!("Out of office · {}", super::profile::until_words(until, now)),
+                        None => "Out of office".into(),
+                    }
+                } else {
+                    note.message.lines().next().unwrap_or("").to_string()
+                }
+            }
             _ => String::new(),
         }
     };
@@ -408,7 +435,10 @@ fn head(ui: &mut Ui, ws: &mut Workspace, rect: Rect, directory: &Directory, id: 
         }
     }
     if !sub.is_empty() {
-        t.label(RichText::new(sub).font(ty::small()).color(p.faint));
+        let line = t.add(egui::Label::new(RichText::new(&sub).font(ty::small()).color(p.faint)).truncate().selectable(false));
+        if !said.is_empty() && said != sub {
+            line.on_hover_text(said);
+        }
     }
 
     let mut x = inner.right();
@@ -507,6 +537,34 @@ fn head(ui: &mut Ui, ws: &mut Workspace, rect: Rect, directory: &Directory, id: 
 /// The pinned strip's height.
 const PIN_STRIP: f32 = 46.0;
 const REQUEST_STRIP: f32 = 54.0;
+const AWAY_STRIP: f32 = 54.0;
+
+/// Someone out of office: until when, and the start of their automatic reply (all
+/// of it on hover).
+fn away_strip(ui: &mut Ui, name: &str, note: &crate::model::Note, rect: Rect) {
+    let p = colors();
+    let inner = rect.shrink2(vec2(metrics::PAGE_PAD, 8.0));
+    ui.painter().rect_filled(inner, CornerRadius::same(10), p.surface);
+    let mark = Rect::from_center_size(pos2(inner.left() + 20.0, inner.center().y), vec2(10.0, 10.0));
+    let away = crate::model::Presence { availability: crate::model::Availability::Unknown, out_of_office: true };
+    widgets::presence_dot(ui.painter(), mark.center(), 6.0, away, p.surface);
+    let text = Rect::from_min_max(pos2(mark.right() + 12.0, inner.top()), pos2(inner.right() - 12.0, inner.bottom()));
+    let mut t = ui.new_child(egui::UiBuilder::new().max_rect(text).layout(Layout::top_down(Align::Min)));
+    t.spacing_mut().item_spacing.y = 0.0;
+    t.add_space(4.0);
+    let first = name.split_whitespace().next().unwrap_or(name);
+    let head = match note.away_until {
+        Some(until) => format!("{first} is out of office, {}", super::profile::until_words(until, crate::model::time::now_ms())),
+        None => format!("{first} is out of office"),
+    };
+    t.add(egui::Label::new(RichText::new(head).font(ty::small_strong()).color(p.text)).truncate().selectable(false));
+    let reply = note.away_note.split_whitespace().collect::<Vec<_>>().join(" ");
+    t.add(egui::Label::new(RichText::new(reply).font(ty::meta()).color(p.dim)).truncate().selectable(false));
+    ui.interact(inner, ui.scope_id().with("away-strip"), Sense::hover()).on_hover_ui(|ui| {
+        ui.set_max_width(360.0);
+        ui.add(egui::Label::new(RichText::new(&note.away_note).font(ty::small())).wrap());
+    });
+}
 
 /// A message request's strip: who wants to chat, and buttons to accept them (a chat
 /// like any other from then on) or block them (muted and hidden here for good). Teams
